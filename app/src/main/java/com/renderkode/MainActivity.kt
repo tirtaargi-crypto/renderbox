@@ -57,17 +57,14 @@ class MainActivity : Activity() {
     quality = Ui.Choice(this, listOf("720p", "1080p"))
     fps = Ui.Choice(this, listOf("30 fps", "60 fps"))
     mode = Ui.Choice(this, listOf("HP", "Cloud"))
-    mode.view.setOnLongClickListener { settings(); true }
+    mode.onHold { settings() }
     status = label("Siap", 13f, Ui.MUTED)
-    busy = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-      isIndeterminate = true; visibility = View.INVISIBLE
-      indeterminateTintList = ColorStateList.valueOf(Ui.ACCENT)
-    }
+    busy = Strip(this).apply { isIndeterminate = true; visibility = View.INVISIBLE }
     render = Ui.button(this, "Render video", Ui.ACCENT) { go() }
     val templates = TEMPLATES.map { (name, body) ->
       Ui.button(this, name) { code.setText(body); picked = null; pickedName = "" }
     }
-    val file = Ui.button(this, "Export file") {
+    val file = Ui.button(this, "Pilih file") {
       startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1)
     }
     music = Ui.button(this, "Audio") {
@@ -80,22 +77,42 @@ class MainActivity : Activity() {
     val play = Ui.button(this, "Review hasil") { review() }
     val send = Ui.button(this, "Bagikan") { share() }
 
-    if (config() != null) mode.view.performClick()
-    root.addView(label("RENDERKODE!", 30f, Ui.TEXT).apply { setShadowLayer(1f, 7f, 7f, Ui.ACCENT) })
+    if (config() != null) mode.select(1)
+    fun d(v: Int) = Ui.dp(this, v)
+    fun line(height: Int, vararg items: Pair<View, Float>) = LinearLayout(this).apply {
+      items.forEach { (v, weight) ->
+        addView(v, LinearLayout.LayoutParams(if (weight == 0f) -2 else 0, d(height), weight).apply { setMargins(d(3), d(3), d(3), d(3)) })
+      }
+    }
+    val title = label("RenderKode", 22f, Ui.TEXT).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, 0) }
+    root.addView(line(40, title to 1f, github to 0f))
     val clear = Ui.button(this, "Bersihkan") { code.setText(""); picked = null; pickedName = ""; status.text = "Siap" }
-    (templates + clear).chunked(3).forEach { root.addView(Ui.row(this, it)) }
-    root.addView(code, LinearLayout.LayoutParams(-1, 0, 1f).apply {
-      val m = Ui.dp(this@MainActivity, 3); setMargins(m, m, m, m)
-    })
-    root.addView(Ui.row(this, listOf(ratio.view, quality.view, fps.view, mode.view, secs)))
-    root.addView(Ui.row(this, listOf(file, music, github, stop)))
-    root.addView(Ui.row(this, listOf(render)))
-    root.addView(busy); root.addView(status)
-    root.addView(Ui.row(this, listOf(play, send)))
+    val chips = LinearLayout(this)
+    (templates + clear).forEach { chips.addView(it, LinearLayout.LayoutParams(-2, d(34)).apply { setMargins(d(3), d(3), d(3), d(3)) }) }
+    root.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
+    // editor dan lampiran jadi satu panel
+    code.background = null; code.setPadding(d(14), d(12), d(14), d(8))
+    val editor = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL; background = Ui.box(this@MainActivity, 0xFF10142A.toInt()); setPadding(d(3), 0, d(3), d(3))
+      addView(code, LinearLayout.LayoutParams(-1, 0, 1f))
+      addView(line(38, file to 1f, music to 1f))
+    }
+    root.addView(editor, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(d(3), d(6), d(3), d(6)) })
+    secs.hint = "Detik: auto"
+    root.addView(line(40, ratio.view to 3f, quality.view to 2f))
+    root.addView(line(40, fps.view to 3f, mode.view to 3f, secs to 2f))
+    root.addView(line(52, render to 1f))
+    root.addView(busy, LinearLayout.LayoutParams(-1, d(10)).apply { setMargins(d(3), d(4), d(3), 0) })
+    status.setPadding(0, 0, 0, 0); status.gravity = Gravity.CENTER_VERTICAL; status.maxLines = 2
+    root.addView(line(36, status to 1f, stop to 0f))
+    val note = Ui.button(this, "Catatan") { showNote() }
+    fun ai(label: String, pkg: String) = Kirim.button(this, label, pkg) { Kirim.send(this, pkg, code.text.toString(), picked, pickedName) }
+    root.addView(Ui.row(this, listOf(play, send, note), 38))
+    root.addView(Ui.row(this, listOf(ai("Tanya ChatGPT", Kirim.CHATGPT), ai("Tanya Claude", Kirim.CLAUDE)), 40))
     setContentView(Shell.wrap(this, root) { Gallery.last = it; review() })
     if (s == null) Splash.show(this)
     @Suppress("DEPRECATION")
-    window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+    window.decorView.systemUiVisibility = 0
   }
 
   private fun output(): Output {
@@ -205,7 +222,7 @@ class MainActivity : Activity() {
         val repo = Cloud.setup(token)
         getSharedPreferences("cloud", 0).edit().putString("repo", repo).putString("token", token).apply()
         runOnUiThread {
-          if (mode.index == 0) mode.view.performClick()
+          if (mode.index == 0) mode.select(1)
           status.text = "Tersambung. Tekan Render video."
         }
       } catch (e: Exception) { runOnUiThread { status.text = "Gagal: ${e.message}" } }
@@ -245,7 +262,20 @@ class MainActivity : Activity() {
     }.start()
   }
 
+  private var noteDialog: android.app.AlertDialog? = null
+
+  private fun showNote() {
+    if (Diagnosa.catatan.isEmpty()) return run { status.text = "Belum ada catatan gagal" }
+    noteDialog?.dismiss()
+    fun to(pkg: String) = Kirim.send(this, pkg, code.text.toString(), picked, pickedName)
+    noteDialog = android.app.AlertDialog.Builder(this).setTitle("Catatan perbaikan").setMessage(Diagnosa.catatan)
+      .setPositiveButton("ChatGPT") { _, _ -> to(Kirim.CHATGPT) }
+      .setNeutralButton("Claude") { _, _ -> to(Kirim.CLAUDE) }
+      .setNegativeButton("Tutup", null).show()
+  }
+
   private fun go() {
+    Diagnosa.log.clear(); Diagnosa.catatan = ""
     try {
       if (mode.index == 1 && config() == null) return settings()
       var text = code.text.toString()
@@ -258,9 +288,11 @@ class MainActivity : Activity() {
             url = runCatching { Project.fromZip(this, it) }.getOrNull()
             script = Project.dir(this).walkTopDown().firstOrNull { f -> f.name == "main.py" }
             if (url?.contains("auto=1") == true) script = null
+            // Cloud: build.py dijalankan persis seperti di PC (suara & color grade ikut)
+            if (mode.index == 1) Project.dir(this).walkTopDown().firstOrNull { f -> f.name == "build.py" }?.let { b -> script = b }
             val cpp = Project.dir(this).walkTopDown().firstOrNull { f -> f.name == "main.cpp" }
             if (url == null && script == null && cpp != null) text = cpp.readText()
-            require(url != null || script != null || cpp != null) { "Zip butuh index.html, main.py, atau main.cpp" }
+            require(url != null || script != null || cpp != null) { "Zip butuh index.html, film.js, main.py, main.cpp, atau build.py (mode Cloud)" }
           } else text = it.bufferedReader().readText()
         }
       }
@@ -337,6 +369,9 @@ class MainActivity : Activity() {
     busy.isIndeterminate = true
     status.text = msg; render.isEnabled = true; busy.visibility = View.INVISIBLE
     if (msg.startsWith("Siap diekspor")) review()
+    else if (msg != "Dibatalkan" && !msg.startsWith("Isi kode") && !isFinishing) {
+      Diagnosa.buat(msg, mode.value); showNote()
+    }
   }
 
   override fun onStop() {

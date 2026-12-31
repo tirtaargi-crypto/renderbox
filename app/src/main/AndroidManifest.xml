@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
+  <queries>
+    <package android:name="com.openai.chatgpt"/>
+    <package android:name="com.anthropic.claude"/>
+  </queries>
   <application android:allowBackup="false" android:largeHeap="true" android:icon="@drawable/icon" android:label="RenderKode" android:theme="@style/AppTheme">
     <activity android:name=".MainActivity" android:exported="true"
       android:configChanges="orientation|screenSize|keyboardHidden">

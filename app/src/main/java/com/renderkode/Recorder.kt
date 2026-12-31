@@ -61,6 +61,11 @@ class Recorder(private val act: Activity, private val seconds: Int, private val 
       }
     }
     v.webChromeClient = object : WebChromeClient() {
+      override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+        if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
+          Diagnosa.add("${m.message()} (${m.sourceId().substringAfterLast('/')}:${m.lineNumber()})")
+        return false
+      }
       override fun onReceivedTitle(view: WebView, title: String) {
         if (title.startsWith("READY") && !recording) {
           slow = title.substringAfter(':', "1").toIntOrNull() ?: 1

@@ -24,26 +24,40 @@ object Project {
         f.outputStream().use { out -> z.copyTo(out) }
       }
     }
-    val film = root.walkTopDown().firstOrNull { it.name == "film.js" }
+    // film toon3d: film.js atau file .js apa pun yang berisi "const FILM ="
+    val js = root.walkTopDown().filter { it.isFile && it.extension == "js" && "node_modules" !in it.path && it.length() < 2_000_000 }.toList()
+    val film = js.firstOrNull { it.name == "film.js" }
+      ?: js.firstOrNull { Regex("(?m)^\\s*(const|let|var)\\s+FILM\\s*=").containsMatchIn(it.readText()) }
     if (film != null) {
       val d = film.parentFile!!
       fun asset(n: String) = c.assets.open("toon3d/$n").use { it.readBytes() }
-      fun copy(n: String) { val f = File(d, n); if (!f.exists()) f.writeBytes(asset(n)) }
-      listOf("rig.js", "fx.js", "stage.js").forEach { copy(it) }
-      if ("'street'" in film.readText()) listOf("street.jpg", "street_t.png").forEach { copy(it) }
-      // suara bawaan hanya untuk film toon3d asli
-      if (film.readText().trim() == String(asset("film.js")).trim()) copy("audio.m4a")
       val index = File(d, "index.html")
       if (!index.exists()) {
-        val engine = listOf("rig.js", "fx.js", "stage.js")
-        val others = d.listFiles().orEmpty().map { it.name }.filter { it.endsWith(".js") && it !in engine && it != "film.js" }.sorted()
-        val tags = (engine + others + "film.js").joinToString("") { "<script src=\"$it\"></script>" }
+        // file milik project (termasuk di subfolder engine) didahulukan daripada bawaan app
+        val own = listOf("", "engine", "lib", "js", "src")
+          .flatMap { File(d, it).listFiles().orEmpty().filter { f -> f.isFile && f.extension == "js" && f != film }.sortedBy { f -> f.name } }
+          .distinctBy { it.name }.toMutableList()
+        listOf("rig.js", "fx.js", "stage.js").filter { n -> own.none { it.name == n } }
+          .forEach { n -> own.add(File(d, n).apply { writeBytes(asset(n)) }) }
+        // urutan muat: ikuti render.py milik project kalau ada
+        val runner = listOf("engine/render.py", "render.py").map { File(d, it) }.firstOrNull { it.isFile }
+        val listed = runner?.let { r -> Regex("['\"/]([\\w-]+\\.js)['\"]").findAll(r.readText()).map { it.groupValues[1] }.toList() }.orEmpty()
+        val order = (listed + listOf("rig.js", "fx.js", "stage.js")).distinct()
+        val tags = (own.sortedBy { order.indexOf(it.name).let { i -> if (i < 0) order.size else i } } + film)
+          .joinToString("") { "<script src=\"${it.relativeTo(d).invariantSeparatorsPath}\"></script>" }
         index.writeText(String(asset("index.html")).replace("<!--SCRIPTS-->", tags))
       }
-      return "$BASE/work/" + File(d, "index.html").relativeTo(root).invariantSeparatorsPath + "?auto=1"
+      if ("'street'" in film.readText()) listOf("street.jpg", "street_t.png").forEach {
+        val f = File(d, it); if (!f.exists()) f.writeBytes(asset(it))
+      }
+      // suara bawaan hanya untuk film toon3d asli
+      val sound = File(d, "audio.m4a")
+      if (!sound.exists() && film.readText().trim() == String(asset("film.js")).trim()) sound.writeBytes(asset("audio.m4a"))
+      return "$BASE/work/" + index.relativeTo(root).invariantSeparatorsPath + "?auto=1"
     }
-    val index = root.walkTopDown().filter { it.name == "index.html" }
-      .minByOrNull { it.path.length } ?: error("index.html tidak ada di zip")
+    val pages = root.walkTopDown().filter { it.isFile && it.extension.lowercase() in setOf("html", "htm") && "node_modules" !in it.path }.toList()
+    val index = pages.filter { it.name == "index.html" }.minByOrNull { it.path.length }
+      ?: pages.minByOrNull { it.path.length } ?: error("index.html tidak ada di zip")
     return "$BASE/work/" + index.relativeTo(root).invariantSeparatorsPath
   }
 

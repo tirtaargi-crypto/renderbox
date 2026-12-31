@@ -1,0 +1,63 @@
+package com.renderkode
+
+import android.app.Activity
+import android.content.*
+import android.net.Uri
+import android.widget.Toast
+import java.io.File
+
+/** Kirim file + prompt langsung ke aplikasi ChatGPT / Claude. */
+object Kirim {
+  const val CHATGPT = "com.openai.chatgpt"
+  const val CLAUDE = "com.anthropic.claude"
+
+  private val ATURAN = """Tolong perbaiki file terlampir supaya bisa dirender jadi video di APK Android "RenderKode", tanpa menurunkan kualitas visual, resolusi, fps, durasi, atau menghapus adegan.
+Format yang didukung:
+- ZIP berisi index.html, main.py, main.cpp, build.py (mode Cloud, menghasilkan MP4), atau film.js (engine toon3d: rig.js, fx.js, stage.js, opsional rig2.js di folder yang sama atau engine/).
+- HTML/JS: animasi pakai requestAnimationFrame atau setTimeout; sisi pendek layar 360 px. Jika perlu memuat dulu: set window.__wait=1 lalu document.title='READY' (atau 'ERR:pesan').
+- Python: def draw(ctx,t,w,h) (ctx = canvas 2D), atau skrip yang menyimpan PNG ke os.environ['OUT'].
+- C++: void draw(uint32_t* px,int w,int h,float t).
+- Durasi maks 300 detik, zip maks 50 MB.
+Balas dengan file lengkap yang sudah diperbaiki (bukan potongan) dan jelaskan singkat dalam bahasa Indonesia apa yang diubah."""
+
+  fun prompt() = ATURAN + if (Diagnosa.catatan.isEmpty()) "" else "\n\nCatatan error terakhir:\n" + Diagnosa.catatan
+
+  fun send(a: Activity, pkg: String, code: String, uri: Uri?, name: String) {
+    try {
+      val dir = File(a.cacheDir, "ai").apply { deleteRecursively(); mkdirs() }
+      val file = when {
+        code.isNotBlank() -> File(dir, "kode.txt").apply { writeText(code) }
+        uri != null -> File(dir, File(name.ifBlank { "file.txt" }).name).also { f ->
+          a.contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
+        }
+        else -> return toast(a, "Isi kode atau pilih file dulu")
+      }
+      val link = androidx.core.content.FileProvider.getUriForFile(a, "${a.packageName}.files", file)
+      val text = prompt()
+      // cadangan: sebagian aplikasi mengabaikan teks saat menerima file
+      a.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("prompt", text))
+      val intent = Intent(Intent.ACTION_SEND).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        .setType(if (file.extension.equals("zip", true)) "application/zip" else "text/plain")
+        .putExtra(Intent.EXTRA_STREAM, link).putExtra(Intent.EXTRA_TEXT, text)
+      intent.clipData = ClipData.newRawUri("file", link)
+      toast(a, "Prompt juga disalin. Kalau kolom chat kosong, tinggal tempel.")
+      try { a.startActivity(Intent(intent).setPackage(pkg)) }
+      catch (e: ActivityNotFoundException) {
+        toast(a, "Aplikasi belum ada / tidak menerima file ini. Pilih tujuan lain; prompt sudah disalin.")
+        a.startActivity(Intent.createChooser(intent, "Kirim ke"))
+      }
+    } catch (e: Exception) { toast(a, "Gagal kirim: ${e.message}") }
+  }
+
+  private fun toast(a: Activity, s: String) = Toast.makeText(a, s, Toast.LENGTH_LONG).show()
+
+  /** Logo diambil dari aplikasi yang terpasang di HP. */
+  fun button(a: Activity, label: String, pkg: String, click: () -> Unit) = Ui.button(a, label, onClick = click).apply {
+    runCatching {
+      val icon = a.packageManager.getApplicationIcon(pkg)
+      val s = Ui.dp(a, 24); icon.setBounds(0, 0, s, s)
+      setCompoundDrawables(icon, null, null, null)
+      setPadding(Ui.dp(a, 10), 0, Ui.dp(a, 6), 0)
+    }
+  }
+}

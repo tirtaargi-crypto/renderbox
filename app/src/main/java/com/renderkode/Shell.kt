@@ -39,7 +39,9 @@ object Shell {
     }
     fun select(i: Int) {
       pages.forEachIndexed { n, p -> p.visibility = if (n == i) View.VISIBLE else View.GONE }
-      tabs.forEachIndexed { n, t -> t.setBackgroundColor(if (n == i) Ui.YELLOW else 0) }
+      tabs.forEachIndexed { n, t -> val tab = t as LinearLayout
+        val color = if (n == i) Ui.ACCENT else Ui.MUTED
+        (tab.getChildAt(0) as ImageView).setColorFilter(color); (tab.getChildAt(1) as TextView).setTextColor(color) }
       if (i == 1) fillHistory(act, history, open)
     }
     tabs.forEachIndexed { i, t -> t.setOnClickListener { select(i) } }
@@ -73,7 +75,7 @@ object Shell {
 
   private fun fillAbout(act: Activity, root: LinearLayout) {
     val version = act.packageManager.getPackageInfo(act.packageName, 0).versionName
-    root.addView(text(act, "TENTANG", 28f))
+    root.addView(text(act, "Tentang", 28f))
     root.addView(card(act).apply {
       addView(text(act, "RenderKode", 22f))
       addView(text(act, "Ubah kode jadi video MP4.", 14f))
@@ -93,7 +95,7 @@ object Shell {
 
   private fun fillHistory(act: Activity, root: LinearLayout, open: (File) -> Unit) {
     root.removeAllViews()
-    root.addView(text(act, "RIWAYAT", 28f))
+    root.addView(text(act, "Riwayat", 28f))
     val files = Gallery.history(act)
     if (files.isEmpty()) root.addView(text(act, "Belum ada render.", 14f))
     val date = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("id"))

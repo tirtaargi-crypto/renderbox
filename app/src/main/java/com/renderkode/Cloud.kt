@@ -165,7 +165,10 @@ object Cloud {
           val run = runs.getJSONObject(0)
           id = run.getLong("id")
           if (run.getString("status") == "completed") {
-            check(run.getString("conclusion") == "success") { "Render gagal di GitHub, buka tab Actions untuk log" }
+            if (run.getString("conclusion") != "success") {
+              runCatching { errorLog(api, id, token) }
+              error("Render gagal di GitHub (${run.getString("conclusion")})")
+            }
             break
           }
           val jobs = json("$api/actions/runs/$id/jobs", token).getJSONArray("jobs")
@@ -187,6 +190,16 @@ object Cloud {
     } finally {
       runCatching { json(path, token, "DELETE", JSONObject().put("message", "Bersihkan [skip ci]").put("sha", file)) }
     }
+  }
+
+  /** Ambil baris akhir log job yang gagal untuk catatan. */
+  private fun errorLog(api: String, run: Long, token: String) {
+    val jobs = json("$api/actions/runs/$run/jobs", token).getJSONArray("jobs")
+    val first = open("$api/actions/jobs/${jobs.getJSONObject(0).getLong("id")}/logs", token, "GET", null)
+    val stream = first.getHeaderField("Location")?.let { open(it, null, "GET", null).inputStream } ?: first.inputStream
+    val lines = stream.bufferedReader().use { it.readLines() }.map { it.substringAfter("Z ") }
+    val end = lines.indexOfLast { "##[error]" in it }.let { if (it < 0) lines.size else it + 1 }
+    lines.subList(maxOf(0, end - 25), end).forEach { Diagnosa.add(it) }
   }
 
   private fun extract(c: Context, input: InputStream): File {

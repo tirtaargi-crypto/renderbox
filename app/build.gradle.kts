@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
   namespace = "com.renderkode"
   compileSdk = 35
-  defaultConfig { applicationId = "com.renderkode"; minSdk = 29; targetSdk = 35; versionCode = 12; versionName = "11.0"; ndk { abiFilters += "arm64-v8a" } }
+  defaultConfig { applicationId = "com.renderkode"; minSdk = 29; targetSdk = 35; versionCode = 15; versionName = "15.0"; ndk { abiFilters += "arm64-v8a" } }
   compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
   kotlinOptions { jvmTarget = "17" }
 }

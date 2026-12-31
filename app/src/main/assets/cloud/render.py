@@ -45,7 +45,12 @@ def python_job():
     os.environ["OUT"] = str(frames if png else VIDEO)
     os.chdir(script.parent)
     sys.path.insert(0, str(script.parent))
-    runpy.run_path(str(script), run_name="__main__")
+    try:
+        runpy.run_path(str(script), run_name="__main__")
+    except subprocess.CalledProcessError as e:
+        # tampilkan error asli dari proses anak supaya masuk catatan
+        print(str(e.stderr or "")[-3000:], flush=True)
+        raise
     images = sorted(frames.glob("*.png")) if frames.is_dir() else []
     if images:
         listing = HASIL / "frames.txt"
