@@ -40,15 +40,59 @@ object Cloud {
     return bytes.toByteArray()
   }
 
+  /** Client ID OAuth App (bukan rahasia). Kosong = minta token manual. */
+  const val CLIENT_ID = ""
+
+  class Login(val code: String, val url: String, val device: String, val interval: Int, val expires: Int)
+
+  private fun form(url: String, vararg fields: Pair<String, String>): JSONObject {
+    val c = URL(url).openConnection() as HttpURLConnection
+    c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 30_000; c.readTimeout = 30_000
+    c.setRequestProperty("Accept", "application/json")
+    val data = fields.joinToString("&") { it.first + "=" + java.net.URLEncoder.encode(it.second, "UTF-8") }
+    c.outputStream.use { it.write(data.toByteArray()) }
+    if (c.responseCode !in 200..299) error("GitHub menolak (${c.responseCode}). Cek Client ID")
+    return JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+  }
+
+  fun startLogin(): Login {
+    val r = form("https://github.com/login/device/code", "client_id" to CLIENT_ID, "scope" to "repo workflow")
+    if (r.has("error")) error("Aktifkan Device Flow di OAuth App (${r.getString("error")})")
+    return Login(r.getString("user_code"), r.getString("verification_uri"), r.getString("device_code"),
+      r.optInt("interval", 5), r.optInt("expires_in", 900))
+  }
+
+  /** Tunggu user menyetujui di browser, kembalikan token. */
+  fun waitLogin(login: Login, alive: () -> Boolean): String {
+    var wait = login.interval
+    val deadline = System.currentTimeMillis() + login.expires * 1000L
+    while (System.currentTimeMillis() < deadline) {
+      Thread.sleep(wait * 1000L)
+      check(alive()) { "Login dibatalkan" }
+      // jaringan bisa putus sebentar saat pindah ke browser, coba lagi
+      val r = runCatching {
+        form("https://github.com/login/oauth/access_token", "client_id" to CLIENT_ID,
+          "device_code" to login.device, "grant_type" to "urn:ietf:params:oauth:grant-type:device_code")
+      }.getOrNull() ?: continue
+      if (r.has("access_token")) return r.getString("access_token")
+      when (r.optString("error")) {
+        "authorization_pending" -> {}
+        "slow_down" -> wait += 5
+        else -> error("Login ditolak atau kedaluwarsa")
+      }
+    }
+    error("Kode kedaluwarsa, coba lagi")
+  }
+
   /** Cukup token: repo render privat dibuat otomatis. Kembalikan "pemilik/nama". */
   fun setup(token: String): String {
     val user = json("https://api.github.com/user", token).getString("login")
-    val repo = "$user/renderkode-render"
+    val repo = "$user/renderbox"
     val check = open("https://api.github.com/repos/$repo", token, "GET", null)
     when (check.responseCode) {
       200 -> {}
       404 -> json("https://api.github.com/user/repos", token, "POST",
-        JSONObject().put("name", "renderkode-render").put("private", true).put("auto_init", true))
+        JSONObject().put("name", "renderbox").put("private", true).put("auto_init", true))
       else -> error("GitHub menolak (${check.responseCode}). Cek token")
     }
     return repo

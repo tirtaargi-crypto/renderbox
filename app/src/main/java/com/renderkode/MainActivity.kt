@@ -143,7 +143,45 @@ class MainActivity : Activity() {
     status.text = "File: $pickedName"
   }
 
+  private var loginJob = 0
+
   private fun settings() {
+    if (Cloud.CLIENT_ID.isEmpty()) tokenDialog() else login()
+  }
+
+  private fun login() {
+    val id = ++loginJob
+    status.text = "Menghubungi GitHub..."
+    Thread {
+      try {
+        val l = Cloud.startLogin()
+        runOnUiThread {
+          if (id != loginJob || isFinishing) return@runOnUiThread
+          fun open() {
+            getSystemService(android.content.ClipboardManager::class.java)
+              .setPrimaryClip(android.content.ClipData.newPlainText("kode", l.code))
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(l.url)))
+          }
+          val dialog = android.app.AlertDialog.Builder(this).setTitle("Login GitHub")
+            .setMessage("Kode kamu: ${l.code}\n\nKode sudah disalin. Tempel di halaman GitHub, lalu tekan Authorize.")
+            .setCancelable(false)
+            .setPositiveButton("Buka GitHub", null)
+            .setNegativeButton("Batal") { _, _ -> loginJob++; status.text = "Siap" }.show()
+          dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener { open() }
+          Thread {
+            try {
+              val token = Cloud.waitLogin(l) { id == loginJob }
+              runOnUiThread { if (id == loginJob) { dialog.dismiss(); connect(token) } }
+            } catch (e: Exception) {
+              runOnUiThread { if (id == loginJob) { dialog.dismiss(); status.text = "Gagal: ${e.message}" } }
+            }
+          }.start()
+        }
+      } catch (e: Exception) { runOnUiThread { status.text = "Gagal: ${e.message}" } }
+    }.start()
+  }
+
+  private fun tokenDialog() {
     val token = EditText(this).apply {
       hint = "Tempel token di sini"; isSingleLine = true
       inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -154,13 +192,13 @@ class MainActivity : Activity() {
       .setNeutralButton("Buat token") { _, _ ->
         // halaman token dengan izin sudah tercentang
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/settings/tokens/new?scopes=repo,workflow&description=RenderKode")))
-        settings()
+        tokenDialog()
       }
       .setNegativeButton("Batal", null).show()
   }
 
   private fun connect(token: String) {
-    if (token.isEmpty()) return settings()
+    if (token.isEmpty()) return tokenDialog()
     status.text = "Menyambungkan..."
     Thread {
       try {
