@@ -31,7 +31,7 @@ object Splash {
     }
     // isClickable menahan sentuhan supaya tidak tembus ke layar di belakang
     val cover = FrameLayout(act).apply {
-      setBackgroundColor(android.graphics.Color.TRANSPARENT); isClickable = true
+      background = Ui.halftone(act); isClickable = true
       addView(row, FrameLayout.LayoutParams(-1, -1))
     }
     act.addContentView(cover, ViewGroup.LayoutParams(-1, -1))
