@@ -75,7 +75,7 @@ class MainActivity : Activity() {
     }
     music.setOnLongClickListener { Audio.picked = null; music.text = "Tambah audio"; true }
     val stop = Ui.button(this, "Batalkan") {
-      if (pythonRunning) { job++; pythonRunning = false; end("Dibatalkan") } recorder?.finish("Dibatalkan"); remotion?.finish("Dibatalkan") }
+      if (pythonRunning) { job++; pythonRunning = false; end("Dibatalkan") }; recorder?.finish("Dibatalkan"); remotion?.finish("Dibatalkan") }
     val play = Ui.button(this, "Putar hasil") { share(Intent.ACTION_VIEW) }
     val send = Ui.button(this, "Bagikan") { share(Intent.ACTION_SEND) }
 
