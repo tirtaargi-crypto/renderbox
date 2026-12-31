@@ -12,6 +12,8 @@ object Kirim {
   const val CLAUDE = "com.anthropic.claude"
 
   private val ATURAN = """Tolong perbaiki file terlampir supaya bisa dirender jadi video di APK Android "RenderKode", tanpa menurunkan kualitas visual, resolusi, fps, durasi, atau menghapus adegan.
+Repo GitHub RenderKode (kode sumber aplikasi): https://github.com/tirtaargi-crypto/renderbox.git
+Kalau ragu soal cara kerja renderer atau engine, cek kode di repo itu (engine toon3d ada di app/src/main/assets/toon3d/). Kalau repo tidak bisa kamu buka, bilang terus terang, jangan menebak isinya, dan ikuti aturan di bawah.
 Format yang didukung:
 - ZIP berisi index.html, main.py, main.cpp, build.py (mode Cloud, menghasilkan MP4), atau film.js (engine toon3d: rig.js, fx.js, stage.js, opsional rig2.js di folder yang sama atau engine/).
 - HTML/JS: animasi pakai requestAnimationFrame atau setTimeout; sisi pendek layar 360 px. Jika perlu memuat dulu: set window.__wait=1 lalu document.title='READY' (atau 'ERR:pesan').

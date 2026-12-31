@@ -166,6 +166,7 @@ object Cloud {
           id = run.getLong("id")
           if (run.getString("status") == "completed") {
             if (run.getString("conclusion") != "success") {
+              Diagnosa.actionsUrl = "https://github.com/$repo/actions/runs/$id"
               runCatching { errorLog(api, id, token) }
               error("Render gagal di GitHub (${run.getString("conclusion")})")
             }

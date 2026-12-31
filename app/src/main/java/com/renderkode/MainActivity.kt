@@ -268,14 +268,33 @@ class MainActivity : Activity() {
     if (Diagnosa.catatan.isEmpty()) return run { status.text = "Belum ada catatan gagal" }
     noteDialog?.dismiss()
     fun to(pkg: String) = Kirim.send(this, pkg, code.text.toString(), picked, pickedName)
-    noteDialog = android.app.AlertDialog.Builder(this).setTitle("Catatan perbaikan").setMessage(Diagnosa.catatan)
-      .setPositiveButton("ChatGPT") { _, _ -> to(Kirim.CHATGPT) }
-      .setNeutralButton("Claude") { _, _ -> to(Kirim.CLAUDE) }
-      .setNegativeButton("Tutup", null).show()
+    val url = Diagnosa.actionsUrl
+    val saran = if (url.isEmpty()) "Saran: minta AI memperbaiki kodenya lewat tombol ChatGPT / Claude."
+      else "Buka GitHub Actions dan cek log errornya (ketuk langkah yang bertanda merah). Kalau log tidak bisa dibuka atau kamu bingung memperbaikinya, tekan Tanya AI."
+    val builder = android.app.AlertDialog.Builder(this).setTitle("Render gagal")
+      .setMessage("$saran\n\n${Diagnosa.catatan}")
+      .setNegativeButton("Tutup", null)
+    if (url.isEmpty()) {
+      builder.setPositiveButton("ChatGPT") { _, _ -> to(Kirim.CHATGPT) }
+        .setNeutralButton("Claude") { _, _ -> to(Kirim.CLAUDE) }
+    } else {
+      builder.setPositiveButton("Buka GitHub Actions", null)
+        .setNeutralButton("Tanya AI") { _, _ ->
+          android.app.AlertDialog.Builder(this).setTitle("Tanya AI")
+            .setItems(arrayOf("ChatGPT", "Claude")) { _, i -> to(if (i == 0) Kirim.CHATGPT else Kirim.CLAUDE) }.show()
+        }
+    }
+    val dialog = builder.show()
+    noteDialog = dialog
+    // popup tetap terbuka supaya Tanya AI masih bisa dipakai sepulang dari browser
+    if (url.isNotEmpty()) dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+      runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        .onFailure { Toast.makeText(this, "Tidak bisa membuka browser. Pakai Tanya AI.", Toast.LENGTH_LONG).show() }
+    }
   }
 
   private fun go() {
-    Diagnosa.log.clear(); Diagnosa.catatan = ""
+    Diagnosa.log.clear(); Diagnosa.catatan = ""; Diagnosa.actionsUrl = ""
     try {
       if (mode.index == 1 && config() == null) return settings()
       var text = code.text.toString()

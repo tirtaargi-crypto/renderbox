@@ -4,6 +4,7 @@ package com.renderkode
 object Diagnosa {
   val log = java.util.Collections.synchronizedList(mutableListOf<String>())
   var catatan = ""
+  var actionsUrl = ""  // halaman log GitHub Actions dari render cloud yang gagal
   fun add(s: String) { if (log.size < 40) log.add(s.take(400)) }
 
   private val RULES = listOf(
