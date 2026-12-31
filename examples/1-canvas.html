@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>body{margin:0;background:#151927}canvas{display:block;width:100%}</style>
+<canvas id="c" width="720" height="1280"></canvas>
+<script>
+const x = c.getContext('2d');
+const DURASI = 5; // detik per putaran
+
+window.renderFrame = (t) => {
+  const p = (t % DURASI) / DURASI * Math.PI * 2;
+  x.fillStyle = '#151927';
+  x.fillRect(0, 0, 720, 1280);
+
+  // Titik-titik yang mengorbit
+  for (let i = 0; i < 24; i++) {
+    const a = p + i * Math.PI / 12;
+    const r = 220 + Math.sin(p * 2 + i) * 40;
+    x.fillStyle = `hsl(${200 + i * 6} 90% 65%)`;
+    x.beginPath();
+    x.arc(360 + Math.cos(a) * r, 600 + Math.sin(a) * r, 18, 0, Math.PI * 2);
+    x.fill();
+  }
+
+  x.fillStyle = '#fff';
+  x.font = 'bold 64px system-ui, sans-serif';
+  x.textAlign = 'center';
+  x.fillText('Halo!', 360, 622);
+};
+
+// Preview saat dibuka langsung di browser
+window.renderFrame(0);
+(function loop(ms) {
+  if (ms !== undefined) window.renderFrame(ms / 1000);
+  requestAnimationFrame(loop);
+})();
+</script>

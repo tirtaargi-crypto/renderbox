@@ -1,0 +1,19 @@
+{
+ "name": "renderbox",
+ "private": true,
+ "type": "module",
+ "scripts": {
+  "build": "node build.mjs"
+ },
+ "dependencies": {
+  "react": "19.1.1",
+  "react-dom": "19.1.1",
+  "remotion": "4.0.550",
+  "@remotion/web-renderer": "4.0.550",
+  "@remotion/media": "4.0.550",
+  "@remotion/transitions": "4.0.550",
+  "@remotion/shapes": "4.0.550",
+  "three": "0.180.0",
+  "esbuild": "0.25.0"
+ }
+}

@@ -1,0 +1,296 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Renderbox</title>
+<meta name="claude:search" content="Renderbox turns a ZIP or HTML file containing a Remotion, three.js GLB, canvas, HTML or CSS project into an MP4 video inside the phone browser. Pick a file, choose size and duration, render, preview and save.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#2b2fe0;--card:#fff;--ink:#0a0a0a;--a:#ffc800;--b:#ff4713;--c:#00d985;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14166b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14166b;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.4 'Space Grotesk',system-ui,sans-serif}
+main{max-width:500px;margin:auto;padding:22px 16px 40px}
+h1{font-size:44px;letter-spacing:-.05em;line-height:1;margin:0;color:#fff;text-shadow:4px 4px 0 var(--ink)}p{margin:8px 0 20px;color:#fff}#info{color:#fff}
+.box,.drop,button,input,select{border:3px solid var(--ink);border-radius:6px}
+.box,.drop,button{box-shadow:5px 5px 0 var(--ink)}
+.box{background:var(--card);padding:14px;margin-bottom:18px}
+.drop{display:block;background:var(--a);padding:34px 14px;text-align:center;font-weight:700;font-size:20px;overflow-wrap:anywhere;margin-bottom:14px}
+.drop.on{background:var(--c)}.drop:focus-within{outline:3px dashed var(--ink);outline-offset:6px}.drop input{position:absolute;opacity:0;width:1px}
+#info{font-weight:700;margin:0 0 14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{font-size:14px;font-weight:700}
+input,select{display:block;width:100%;min-width:0;font:inherit;background:var(--card);color:var(--ink);padding:9px;margin-top:4px}
+button{width:100%;font:700 18px 'Space Grotesk',system-ui,sans-serif;color:var(--ink);background:var(--b);padding:14px;margin-bottom:16px;cursor:pointer}
+button:active{transform:translate(5px,5px);box-shadow:none}button:focus-visible{outline:3px dashed var(--ink);outline-offset:6px}
+button:disabled{background:#fff;color:#555;cursor:default}button.alt{background:var(--card);font-size:15px;padding:10px}#save{background:var(--c)}
+#bar{height:30px;border:3px solid var(--ink);margin-bottom:8px}#fill{height:100%;width:0;background:repeating-linear-gradient(115deg,var(--b) 0 12px,var(--a) 12px 24px)}
+#status{font-weight:700;overflow-wrap:anywhere}video{width:100%;max-height:60vh;background:#000;border:3px solid var(--ink);margin:10px 0 16px}
+iframe{position:fixed;left:-99999px;top:0;border:0}[hidden]{display:none!important}
+</style></head><body><main>
+<h1>Renderbox</h1><p>Project masuk, MP4 keluar. Semua diproses di HP lu.</p>
+<label class="drop" id="drop"><input type="file" id="file" accept=".zip,.html,.glb"><span id="name">Pilih file ZIP, HTML, atau GLB</span></label>
+<button class="alt" id="demo">Coba pakai contoh</button>
+<div id="info" role="status"></div>
+<div class="box"><div class="grid">
+<label class="manual">Ukuran<select id="size"><option value="720x1280">9:16 cepat</option><option value="1080x1920">9:16 HD</option><option value="1280x720">16:9</option><option value="1920x1080">16:9 HD</option><option value="720x720">1:1</option></select></label>
+<label class="manual">FPS<select id="fps"><option>30</option><option>60</option></select></label>
+<label class="manual">Durasi (detik)<input id="secs" type="number" inputmode="numeric" value="5" min="1" max="120"></label>
+<label>Kualitas<select id="quality"><option value="low">Hemat</option><option value="medium" selected>Standar</option><option value="high">Tinggi</option></select></label>
+<label id="compbox" hidden>ID composition<input id="comp" placeholder="yang pertama"></label>
+</div></div>
+<button id="go" disabled>Render video</button>
+<button class="alt" id="cancel" hidden>Batalkan render</button>
+<section class="box" id="out" hidden><div id="bar"><div id="fill"></div></div><div id="status" role="status"></div>
+<video id="video" controls playsinline hidden></video><button id="save" hidden>Simpan MP4</button></section>
+</main>
+<script type="text/plain" id="three">__THREE__</script>
+<script type="text/plain" id="engine">__ENGINE__</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.4/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.js"></script>
+<script>
+const $=id=>document.getElementById(id);let source=null,blob=null,busy=false,note='';
+const MIME={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',svg:'image/svg+xml',json:'application/json',woff2:'font/woff2',ttf:'font/ttf'};
+const DEMO='<canvas id="c" width="720" height="1280"></canvas><script>const x=c.getContext("2d");function f(t){x.fillStyle="#151927";x.fillRect(0,0,720,1280);for(let i=0;i<12;i++){x.fillStyle="hsl("+(220+i*9)+" 90% 65%)";x.beginPath();x.arc(360+Math.sin(t/600+i/2)*260,250+i*70,34,0,7);x.fill()}requestAnimationFrame(f)}requestAnimationFrame(f)<\/script>';
+
+// Jalan di dalam sandbox: jam palsu supaya tiap frame presisi.
+function shim(W,H){
+  let now=0,queue=[];const start=Date.now();
+  performance.now=()=>now;Date.now=()=>start+now;
+  window.requestAnimationFrame=fn=>queue.push(fn);
+  Object.defineProperty(window,'devicePixelRatio',{get:()=>1});
+  const get=HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext=function(type,o){return get.call(this,type,/webgl/.test(type)?{...o,preserveDrawingBuffer:true}:o)};
+  const send=(m,t)=>parent.postMessage(m,'*',t);
+  addEventListener('error',e=>send({error:e.message||'Ada aset yang gagal dimuat'}));
+  addEventListener('message',async e=>{
+    try{
+      now=e.data.t;const run=queue;queue=[];run.forEach(fn=>fn(now));
+      document.getAnimations().forEach(a=>{a.pause();a.currentTime=now});
+      if(window.renderFrame)await window.renderFrame(now/1000);
+      // Canvas murni digambar langsung (cepat); selain itu halaman difoto per frame.
+      let src=[...document.querySelectorAll('canvas')].sort((a,b)=>b.width*b.height-a.width*a.height)[0];
+      if(!src||document.body.innerText.trim()||document.body.querySelector('img,svg')||document.getAnimations().length){
+        const root=document.body,copy=root.cloneNode(true),from=[root,...root.querySelectorAll('*')],to=[copy,...copy.querySelectorAll('*')];
+        from.forEach((el,k)=>{
+          const cs=getComputedStyle(el);let css='';for(const n of cs)css+=n+':'+cs.getPropertyValue(n)+';';
+          let c=to[k];
+          if(el.tagName==='CANVAS'){const im=document.createElement('img');im.src=el.toDataURL();c.replaceWith(im);c=im}
+          c.setAttribute('style',css+'animation:none;transition:none');
+        });
+        copy.querySelectorAll('script,style').forEach(n=>n.remove());
+        const rs=getComputedStyle(document.documentElement).backgroundColor,bs=getComputedStyle(root).backgroundColor,clear='rgba(0, 0, 0, 0)';
+        const bg=rs!==clear?rs:bs!==clear?bs:'#fff';
+        const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+H+'"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="width:'+W+'px;height:'+H+'px;overflow:hidden;background:'+bg+'">'+new XMLSerializer().serializeToString(copy)+'</div></foreignObject></svg>';
+        src=new Image();src.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);await src.decode();
+      }
+      const o=new OffscreenCanvas(W,H),x=o.getContext('2d'),s=Math.min(W/src.width,H/src.height);
+      x.fillStyle='#000';x.fillRect(0,0,W,H);
+      x.drawImage(src,(W-src.width*s)/2,(H-src.height*s)/2,src.width*s,src.height*s);
+      const bmp=o.transferToImageBitmap();send({bmp},[bmp]);
+    }catch(err){send({error:err.message})}
+  });
+  addEventListener('load',()=>send({ready:true}));
+}
+
+
+// Engine Remotion: jalan di dalam sandbox.
+function runRemotion(entry,assets,wanted,quality){
+  const send=m=>parent.postMessage(m,'*'),cache={},comps=[];let Root;
+  const R=RB.React,base=RB.mods.remotion;
+  const remotion={...base,registerRoot:c=>{Root=c},Composition:p=>{comps.push(p);return null},Still:()=>null,
+    Folder:p=>p.children,staticFile:n=>{const a=assets[n.replace(/^\//,'')]||assets['public/'+n.replace(/^\//,'')];if(!a)throw Error('Aset gak ketemu: '+n);return a}};
+  function load(id){
+    if(cache[id])return cache[id].exports;
+    const m=cache[id]={exports:{}};
+    __m[id][0](m,m.exports,name=>{
+      if(name==='remotion')return remotion;
+      if(RB.mods[name])return RB.mods[name];
+      const to=__m[id][1][name];
+      if(to in __m)return load(to);
+      if(to in assets)return assets[to];
+      throw Error('Library "'+name+'" belum didukung');
+    });
+    return m.exports;
+  }
+  addEventListener('load',async()=>{
+    try{
+      load(entry);if(!Root)throw Error('registerRoot tidak terpanggil');
+      const root=RB.client.createRoot(document.createElement('div'));
+      RB.dom.flushSync(()=>root.render(R.createElement(Root)));
+      const c=wanted?comps.find(x=>x.id===wanted):comps[0];
+      if(!c)throw Error('Composition gak ketemu. Yang ada: '+comps.map(x=>x.id).join(', '));
+      let total=c.durationInFrames;
+      const audio=Object.keys(assets).some(k=>/\.(mp3|wav|mp4|webm)$/i.test(k));
+      const opts={videoBitrate:quality,composition:{...c,component:c.component||(await c.lazyComponent()).default},inputProps:c.defaultProps||{},
+        onProgress:p=>send({pct:total?Math.min(99,Math.round(p.encodedFrames/total*100)):0})};
+      let result,note='';
+      try{result=await RB.web.renderMediaOnWeb({...opts,muted:!audio})}
+      catch(e){if(!audio||!/AAC|audio/i.test(e.message))throw e;note=', tanpa suara (HP gak bisa encode audio di sini)';result=await RB.web.renderMediaOnWeb({...opts,muted:true})}
+      send({blob:await result.getBlob(),note});
+    }catch(e){send({error:e.message})}
+  });
+}
+
+async function renderRemotion({files},entry){
+  if(!window.Babel)throw Error('Compiler gagal dimuat. Muat ulang halaman.');
+  const assets={},mods=[],code=/\.(tsx?|jsx?|json|css)$/i;
+  for(const [p,f] of Object.entries(files)){const m=MIME[p.split('.').pop().toLowerCase()]||(/\.(mp3|wav|mp4|webm)$/i.test(p)&&'application/octet-stream');if(m&&!/\.json$/i.test(p))assets[p]='data:'+m+';base64,'+await f.async('base64')}
+  const resolve=(from,name)=>{
+    if(!name.startsWith('.'))return null;
+    const parts=from.split('/').slice(0,-1);
+    for(const x of name.split('/'))x==='..'?parts.pop():x!=='.'&&parts.push(x);
+    const t=parts.join('/');
+    return ['','.tsx','.ts','.jsx','.js','.json','/index.tsx','/index.ts','/index.js'].map(e=>t+e).find(c=>files[c])||null;
+  };
+  for(const [p,f] of Object.entries(files)){
+    if(!code.test(p)||/\.d\.ts$|^public\/|config\./.test(p))continue;
+    let src=await f.async('string');
+    if(/\.json$/i.test(p))src='module.exports='+src;
+    else if(/\.css$/i.test(p))src='const s=document.createElement("style");s.textContent='+JSON.stringify(src)+';document.head.append(s)';
+    else src=Babel.transform(src,{filename:p,babelrc:false,configFile:false,presets:[['react',{runtime:'automatic'}],['typescript',{isTSX:/x$/.test(p),allExtensions:true}]],plugins:['transform-modules-commonjs']}).code;
+    const map={};
+    for(const m of src.matchAll(/require\(["']([^"']+)["']\)/g)){const to=resolve(p,m[1]);if(to)map[m[1]]=to}
+    mods.push('__m['+JSON.stringify(p)+']=[function(module,exports,require){'+src+'\n},'+JSON.stringify(map)+'];');
+  }
+  const tag=t=>'<script>'+t.replace(/<\/script/gi,'<\\/script')+'<\/script>';
+  const frame=document.createElement('iframe');frame.sandbox='allow-scripts';frame.style.width='1080px';frame.style.height='1920px';
+  frame.srcdoc='<!doctype html><body>'+tag('for(const k of ["localStorage","sessionStorage"]){const m=new Map;Object.defineProperty(window,k,{value:{getItem:x=>m.has(x)?m.get(x):null,setItem:(x,v)=>m.set(x,String(v)),removeItem:x=>m.delete(x),clear:()=>m.clear()}})}')+tag($('engine').textContent)+tag('window.__m={}')+mods.map(tag).join('')+tag('('+runRemotion+')('+JSON.stringify(entry)+','+JSON.stringify(assets)+','+JSON.stringify($('comp').value.trim())+','+JSON.stringify($('quality').value)+')');
+  let on,timer;
+  try{
+    return await new Promise((ok,no)=>{
+      const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>no(Error('Render macet')),90000)};
+      on=e=>{if(e.source!==frame.contentWindow)return;arm();const d=e.data;
+        if(d.error)no(Error(d.error));else if(d.blob){note=d.note;ok(d.blob)}else{$('fill').style.width=d.pct+'%';$('status').textContent='Merender Remotion '+d.pct+'%'}};
+      stopRemotion=()=>no(Error('Dibatalkan'));addEventListener('message',on);arm();document.body.append(frame);
+    });
+  }finally{clearTimeout(timer);removeEventListener('message',on);frame.remove()}
+}
+
+async function glb(data){
+  const b64=await new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.readAsDataURL(data)});
+  return{model:b64,files:{},html:''};
+}
+async function load(file){
+  if(/\.glb$/i.test(file.name))return glb(file);
+  if(/\.html?$/i.test(file.name))return{html:await file.text(),files:{},base:''};
+  const zip=await JSZip.loadAsync(file);
+  const names=Object.keys(zip.files).filter(n=>!zip.files[n].dir&&!/__MACOSX|node_modules/.test(n));
+  for(const n of names){
+    if(!/\.(tsx?|jsx?)$/i.test(n)||!(await zip.files[n].async('string')).includes('registerRoot('))continue;
+    const parts=n.split('/'),i=parts.lastIndexOf('src'),root=i>=0?parts.slice(0,i).join('/'):parts.slice(0,-1).join('/'),pre=root?root+'/':'';
+    const files={};for(const k of names)if(k.startsWith(pre))files[k.slice(pre.length)]=zip.files[k];
+    return{entry:n.slice(pre.length),files};
+  }
+  const model=!names.some(n=>/(^|\/)index\.html$/i.test(n))&&names.find(n=>/\.glb$/i.test(n));
+  if(model)return glb(await zip.files[model].async('blob'));
+  const index=names.filter(n=>/(^|\/)index\.html$/i.test(n)).sort((a,b)=>a.split('/').length-b.split('/').length)[0];
+  if(!index)throw Error('ZIP-nya gak punya index.html atau registerRoot.');
+  const base=index.slice(0,-'index.html'.length),files={};
+  for(const n of names)if(n.startsWith(base))files[n.slice(base.length)]=zip.files[n];
+  return{html:await zip.files[index].async('string'),files};
+}
+
+async function build({html,files},W,H){
+  const assets=[];
+  for(const [p,f] of Object.entries(files)){const m=MIME[p.split('.').pop().toLowerCase()];if(m)assets.push([p,'data:'+m+';base64,'+await f.async('base64')])}
+  const swap=s=>assets.reduce((out,[p,uri])=>{for(const q of ['"',"'",'`'])for(const pre of ['','./','/'])out=out.split(q+pre+p+q).join(q+uri+q);return out.split('url('+p+')').join('url('+uri+')')},s);
+  const doc=new DOMParser().parseFromString(html,'text/html');
+  const clean=p=>(p||'').replace(/^\.?\//,'').split('?')[0];
+  const later=[];
+  for(const s of doc.querySelectorAll('script')){
+    const f=files[clean(s.getAttribute('src'))];
+    if(f){s.removeAttribute('src');s.textContent=await f.async('string');if(s.defer||s.type==='module')later.push(s)}
+    s.textContent=swap(s.textContent).replace(/<\/script/gi,'<\\/script');
+  }
+  later.forEach(s=>doc.body.append(s));
+  for(const l of doc.querySelectorAll('link[rel="stylesheet"]')){
+    const f=files[clean(l.getAttribute('href'))];
+    if(f){const st=doc.createElement('style');st.textContent=swap(await f.async('string'));l.replaceWith(st)}
+  }
+  const sc=doc.createElement('script');sc.textContent='('+shim+')('+W+','+H+')';doc.head.prepend(sc);
+
+  return '<!doctype html>'+swap(doc.documentElement.outerHTML);
+}
+
+function reply(frame,msg){
+  return new Promise((ok,no)=>{
+    const done=()=>{clearTimeout(timer);removeEventListener('message',on)};
+    const on=e=>{if(e.source!==frame.contentWindow)return;done();e.data.error?no(Error(e.data.error)):ok(e.data)};
+    const timer=setTimeout(()=>{done();no(Error('Project-nya gak merespons'))},15000);
+    addEventListener('message',on);
+    if(msg)frame.contentWindow.postMessage(msg,'*');
+  });
+}
+
+async function render(){
+  if(source.entry)return renderRemotion(source,source.entry);
+  const [W,H]=$('size').value.split('x').map(Number),fps=+$('fps').value;
+  const total=fps*Math.min(120,Math.max(1,parseInt($('secs').value)||5));
+  if(!window.VideoEncoder)throw Error('Browser ini belum bisa render. Update Chrome atau Safari lu.');
+  if(!window.Mp4Muxer||!window.JSZip)throw Error('Library gagal dimuat. Cek internet lalu muat ulang.');
+  let config;
+  for(const codec of ['avc1.64002a','avc1.4d002a','avc1.42002a']){
+    const c={codec,width:W,height:H,framerate:fps,bitrate:W*H*fps*{low:.06,medium:.12,high:.22}[$('quality').value]};
+    if((await VideoEncoder.isConfigSupported(c)).supported){config=c;break}
+  }
+  if(!config)throw Error('HP ini gak support ukuran itu. Pilih yang lebih kecil.');
+  const frame=document.createElement('iframe');let enc;
+  try{
+    frame.sandbox='allow-scripts';frame.style.width=W+'px';frame.style.height=H+'px';
+    const page=source.model?{files:{},html:'<style>body{margin:0}</style><body><script>'+$('three').textContent+'<\/script><script>playGLB("'+source.model+'",'+W+','+H+')<\/script>'}:source;
+    frame.srcdoc=await build(page,W,H);
+    const ready=reply(frame);document.body.append(frame);await ready;
+    const mux=new Mp4Muxer.Muxer({target:new Mp4Muxer.ArrayBufferTarget(),video:{codec:'avc',width:W,height:H},fastStart:'in-memory'});
+    let fail;
+    enc=new VideoEncoder({output:(c,m)=>mux.addVideoChunk(c,m),error:e=>fail=e});
+    enc.configure(config);
+    for(let i=0;i<total;i++){
+      if(stop)throw Error('Dibatalkan');
+      const {bmp}=await reply(frame,{t:i*1000/fps});
+      const vf=new VideoFrame(bmp,{timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});
+      enc.encode(vf,{keyFrame:i%(fps*2)===0});vf.close();bmp.close();
+      while(enc.encodeQueueSize>4&&!fail)await new Promise(r=>setTimeout(r,5));
+      if(fail)throw fail;
+      const pct=Math.round((i+1)/total*100);$('fill').style.width=pct+'%';$('status').textContent='Merender '+pct+'%';
+    }
+    await enc.flush();mux.finalize();
+    return new Blob([mux.target.buffer],{type:'video/mp4'});
+  }finally{frame.remove();if(enc&&enc.state!=='closed')enc.close()}
+}
+
+let stop=false,stopRemotion=null;
+function choose(s,name){
+  source=s;$('name').textContent=name;$('go').disabled=busy;
+  const rem=!!s.entry;$('compbox').hidden=!rem;
+  document.querySelectorAll('.manual').forEach(l=>l.hidden=rem);
+  $('info').textContent='Terdeteksi: '+(rem?'Remotion (ukuran dan durasi ikut project)':s.model?'model 3D (.glb)':'halaman HTML / canvas');
+}
+async function pick(f){
+  if(!f||busy)return;
+  try{if(!/\.(zip|html?|glb)$/i.test(f.name))throw Error('Pakai file ZIP, HTML, atau GLB');choose(await load(f),f.name)}
+  catch(err){source=null;$('go').disabled=true;$('info').textContent=err.message}
+}
+$('file').onchange=e=>{pick(e.target.files[0]);e.target.value=''};
+addEventListener('dragover',e=>{e.preventDefault();$('drop').classList.add('on')});
+addEventListener('dragleave',()=>$('drop').classList.remove('on'));
+addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('on');pick(e.dataTransfer.files[0])});
+$('demo').onclick=()=>{if(!busy)choose({html:DEMO,files:{}},'Contoh: titik bergelombang')};
+$('cancel').onclick=()=>{stop=true;stopRemotion?.()};
+$('go').onclick=async()=>{
+  note='';stop=false;stopRemotion=null;busy=true;$('go').disabled=true;$('cancel').hidden=false;$('out').hidden=false;$('video').hidden=$('save').hidden=true;$('fill').style.width='0';$('status').textContent='Menyiapkan';
+  let lock;try{lock=await navigator.wakeLock.request('screen')}catch{}
+  const t0=Date.now();
+  try{
+    const result=await render();if(stop)throw Error('Dibatalkan');blob=result;
+    URL.revokeObjectURL($('video').src);$('video').src=URL.createObjectURL(blob);
+    $('video').hidden=$('save').hidden=false;$('fill').style.width='100%';
+    $('status').textContent='Selesai, '+(blob.size/1048576).toFixed(1)+' MB dalam '+Math.round((Date.now()-t0)/1000)+' detik'+note;
+  }catch(e){$('status').textContent=stop?'Render dibatalkan':'Gagal: '+e.message}
+  finally{busy=false;$('go').disabled=!source;$('cancel').hidden=true;try{lock?.release()}catch{}}
+};
+$('save').onclick=async()=>{
+  try{
+    const d=await window.claude?.use('downloads');
+    if(!d){$('status').textContent='Simpan cuma bisa kalau dibuka dari akun yang punya akses.';return}
+    await d.save({filename:'video.mp4',data:blob});
+  }catch(e){$('status').textContent='Belum tersimpan: '+e.message}
+};
+</script></body></html>
