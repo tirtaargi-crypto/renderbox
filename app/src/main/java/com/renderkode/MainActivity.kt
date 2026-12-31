@@ -28,6 +28,7 @@ class MainActivity : Activity() {
   private lateinit var busy: ProgressBar
 
   private lateinit var music: Button
+  private lateinit var mode: Ui.Choice
   private var job = 0
   private var pythonRunning = false
 
@@ -55,6 +56,8 @@ class MainActivity : Activity() {
     ratio = Ui.Choice(this, listOf("9:16", "16:9", "1:1"))
     quality = Ui.Choice(this, listOf("720p", "1080p"))
     fps = Ui.Choice(this, listOf("30 fps", "60 fps"))
+    mode = Ui.Choice(this, listOf("HP", "Cloud"))
+    mode.view.setOnLongClickListener { settings(); true }
     status = label("Siap", 13f, Ui.MUTED)
     busy = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
       isIndeterminate = true; visibility = View.INVISIBLE
@@ -82,7 +85,7 @@ class MainActivity : Activity() {
     root.addView(code, LinearLayout.LayoutParams(-1, 0, 1f).apply {
       val m = Ui.dp(this@MainActivity, 3); setMargins(m, m, m, m)
     })
-    root.addView(Ui.row(this, listOf(ratio.view, quality.view, fps.view, secs)))
+    root.addView(Ui.row(this, listOf(ratio.view, quality.view, fps.view, mode.view, secs)))
     root.addView(Ui.row(this, listOf(file, music, stop)))
     root.addView(Ui.row(this, listOf(render)))
     root.addView(busy); root.addView(status)
@@ -138,8 +141,59 @@ class MainActivity : Activity() {
     status.text = "File: $pickedName"
   }
 
+  private fun settings() {
+    val prefs = getSharedPreferences("cloud", 0)
+    fun field(tip: String, value: String?) = EditText(this).apply { hint = tip; setText(value); isSingleLine = true }
+    val repo = field("pemilik/nama-repo", prefs.getString("repo", ""))
+    val token = field("Token GitHub", prefs.getString("token", "")).apply {
+      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+    }
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(repo); addView(token) }
+    android.app.AlertDialog.Builder(this).setTitle("Render Cloud").setView(box)
+      .setPositiveButton("Simpan") { _, _ ->
+        prefs.edit().putString("repo", repo.text.toString().trim()).putString("token", token.text.toString().trim()).apply()
+        status.text = "Tersimpan. Tekan Render video."
+      }.setNegativeButton("Batal", null).show()
+  }
+
+  private fun cloud() {
+    val prefs = getSharedPreferences("cloud", 0)
+    val repo = prefs.getString("repo", "").orEmpty()
+    val token = prefs.getString("token", "").orEmpty()
+    if (!Regex("[\\w.-]+/[\\w.-]+").matches(repo) || token.isEmpty()) return settings()
+    val text = code.text.toString()
+    val uri = picked
+    val isZip = pickedName.endsWith(".zip", true)
+    require(text.isNotBlank() || (uri != null && (isZip || pickedName.endsWith(".py", true)))) { "Pilih zip atau main.py dulu" }
+    val id = ++job
+    pythonRunning = true
+    render.isEnabled = false; busy.visibility = View.VISIBLE
+    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    Thread {
+      try {
+        val bytes = if (text.isNotBlank()) Cloud.zipOf(text) else {
+          val raw = contentResolver.openInputStream(uri!!)!!.use { it.readBytes() }
+          if (isZip) raw else Cloud.zipOf(String(raw))
+        }
+        val video = Cloud.render(this, repo, token, bytes, { id == job }) { label, p ->
+          runOnUiThread { if (id == job) { busy.isIndeterminate = false; busy.progress = p; status.text = "$label $p%" } }
+        }
+        runOnUiThread {
+          if (id == job) {
+            pythonRunning = false
+            Project.dir(this).deleteRecursively()
+            Gallery.saveAsync(this, { video }, ::end)
+          }
+        }
+      } catch (e: Exception) {
+        runOnUiThread { if (id == job) { pythonRunning = false; end("Gagal: ${e.message}") } }
+      }
+    }.start()
+  }
+
   private fun go() {
     try {
+      if (mode.index == 1) return cloud()
       var text = code.text.toString()
       var script: File? = null
       var url: String? = null

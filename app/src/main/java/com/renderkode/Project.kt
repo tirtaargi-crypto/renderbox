@@ -27,9 +27,18 @@ object Project {
     val film = root.walkTopDown().firstOrNull { it.name == "film.js" }
     if (film != null) {
       val d = film.parentFile!!
-      for (n in listOf("index.html", "street.jpg", "street_t.png", "audio.m4a")) {
-        val f = File(d, n)
-        if (!f.exists()) c.assets.open("toon3d/$n").use { a -> f.outputStream().use { a.copyTo(it) } }
+      fun asset(n: String) = c.assets.open("toon3d/$n").use { it.readBytes() }
+      fun copy(n: String) { val f = File(d, n); if (!f.exists()) f.writeBytes(asset(n)) }
+      listOf("rig.js", "fx.js", "stage.js").forEach { copy(it) }
+      if ("'street'" in film.readText()) listOf("street.jpg", "street_t.png").forEach { copy(it) }
+      // suara bawaan hanya untuk film toon3d asli
+      if (film.readText().trim() == String(asset("film.js")).trim()) copy("audio.m4a")
+      val index = File(d, "index.html")
+      if (!index.exists()) {
+        val engine = listOf("rig.js", "fx.js", "stage.js")
+        val others = d.listFiles().orEmpty().map { it.name }.filter { it.endsWith(".js") && it !in engine && it != "film.js" }.sorted()
+        val tags = (engine + others + "film.js").joinToString("") { "<script src=\"$it\"></script>" }
+        index.writeText(String(asset("index.html")).replace("<!--SCRIPTS-->", tags))
       }
       return "$BASE/work/" + File(d, "index.html").relativeTo(root).invariantSeparatorsPath + "?auto=1"
     }

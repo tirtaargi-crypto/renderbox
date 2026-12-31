@@ -1,14 +1,28 @@
 <!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <style>body{margin:0;background:#000}canvas{width:100vw;height:100vh;object-fit:contain}</style><canvas id=c width=1080 height=1920></canvas>
-<script>window.__wait=1</script><script src=rig.js></script><script src=fx.js></script><script src=stage.js></script><script src=film.js></script>
-<script>// ukur waktu per frame; pilih perlambatan sekecil mungkin tanpa kehilangan frame
+<script>window.__wait=1</script><script>onerror=m=>{document.title='ERR:'+String(m).slice(0,250)}</script>
+<!--SCRIPTS-->
+<script>
+// ukur waktu per frame; pilih perlambatan sekecil mungkin tanpa kehilangan frame
 async function calibrate(draw, fps) {
   const d = []; let last = await new Promise(requestAnimationFrame);
   for (let i = 0; i < 33; i++) { draw(i / 33); const n = await new Promise(requestAnimationFrame); if (i > 2) d.push(n - last); last = n; }
   d.sort((a, b) => a - b);
   return Math.min(4, Math.max(1, Math.ceil(fps * d[Math.floor(d.length * 0.9)] * 0.95 / 1000)));
 }
-load(['street']).then(async()=>{document.getElementById('c').toDataURL=()=>'';
-const slow=await calibrate(u=>frame(Math.floor(u*299)),+new URLSearchParams(location.search).get('fps')||30);
-let s;frame(0);document.title='READY:'+slow;
-requestAnimationFrame(function l(n){s??=n;frame(Math.min(299,(n-s)*.03/slow));requestAnimationFrame(l)})})</script>
+const img=async src=>{const i=new Image();i.src=src;try{await i.decode();return i}catch(e){return null}};
+// background pengganti kalau plate belum dirender
+function plateless(light){const c=document.createElement('canvas');c.width=1080;c.height=1920;const g=c.getContext('2d');
+ const [a,b,f]=light==='night'?['#070a1c','#202446','#14141f']:light==='sunset'?['#2a1c52','#e8804a','#4a3038']:['#4a78c8','#f6c48a','#8a7260'];
+ const s=g.createLinearGradient(0,0,0,960);s.addColorStop(0,a);s.addColorStop(1,b);g.fillStyle=s;g.fillRect(0,0,1080,960);g.fillStyle=f;g.fillRect(0,960,1080,960);return c}
+(async()=>{try{
+ for(const sh of FILM.shots){const n=sh.plate;if(IMG[n])continue;
+  IMG[n]=await img(n+'.jpg')||await img(n+'.png')||await img(n+'.webp')||plateless(sh.light);
+  const t=await img(n+'_t.png');if(t)IMG[n+'_t']=t}
+ document.getElementById('c').toDataURL=()=>'';
+ const last=Math.round(FILM.shots.reduce((a,x)=>a+x.dur,0)*30)-1;
+ const slow=await calibrate(u=>frame(Math.floor(u*last)),+new URLSearchParams(location.search).get('fps')||30);
+ let s;frame(0);document.title='READY:'+slow;
+ requestAnimationFrame(function l(n){s??=n;frame(Math.min(last,(n-s)*.03/slow));requestAnimationFrame(l)})
+}catch(e){document.title='ERR:'+String(e.message).slice(0,250)}})();
+</script>
