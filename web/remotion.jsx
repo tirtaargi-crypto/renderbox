@@ -6,18 +6,26 @@ import {transform} from 'sucrase';
 
 const fail = (e) => { document.title = 'ERR:Remotion: ' + String((e && e.message) || e).slice(0, 250); };
 window.addEventListener('error', (e) => fail(e.error || e.message));
-const slow = +new URLSearchParams(location.search).get('slow') || 1;
+// ukur waktu per frame; pilih perlambatan sekecil mungkin tanpa kehilangan frame
+async function calibrate(draw, fps) {
+  const d = []; let last = await new Promise(requestAnimationFrame);
+  for (let i = 0; i < 33; i++) { draw(i / 33); const n = await new Promise(requestAnimationFrame); if (i > 2) d.push(n - last); last = n; }
+  d.sort((a, b) => a - b);
+  return Math.min(4, Math.max(1, Math.ceil(fps * d[Math.floor(d.length * 0.9)] * 0.95 / 1000)));
+}
 
 function App({component, cfg}) {
   const ref = useRef(null);
   useEffect(() => {
-    let start;
+    let start, slow = 1;
     const loop = (n) => {
       start ??= n;
       ref.current?.seekTo(Math.min(cfg.durationInFrames - 1, Math.floor(((n - start) * cfg.fps) / 1000 / slow)));
       requestAnimationFrame(loop);
     };
-    requestAnimationFrame(() => requestAnimationFrame((n) => { document.title = 'READY'; loop(n); }));
+    calibrate((u) => ref.current?.seekTo(Math.floor(u * (cfg.durationInFrames - 1))), cfg.fps).then((s) => {
+      slow = s; ref.current?.seekTo(0); document.title = 'READY:' + s; requestAnimationFrame(loop);
+    });
   }, []);
   return <Player ref={ref} component={component} durationInFrames={cfg.durationInFrames} fps={cfg.fps}
     compositionWidth={cfg.width} compositionHeight={cfg.height} style={{width: '100vw', height: '100vh'}}

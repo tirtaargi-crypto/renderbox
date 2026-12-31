@@ -35,10 +35,22 @@ object Gallery {
     } finally { m.release() }
   }
 
-  fun export(act: Activity, target: Uri, thumbMs: Int?): String = try {
+  fun export(act: Activity, target: Uri, thumbMs: Int?, progress: (Int) -> Unit): String = try {
     val file = last!!
     act.contentResolver.openOutputStream(target)!!.use { out ->
-      if (thumbMs == null) file.inputStream().use { it.copyTo(out) }
+      if (thumbMs == null) file.inputStream().use { input ->
+        val buf = ByteArray(262_144)
+        var copied = 0L
+        var shown = 0
+        while (true) {
+          val n = input.read(buf)
+          if (n < 0) break
+          out.write(buf, 0, n)
+          copied += n
+          val p = (copied * 100 / file.length()).toInt()
+          if (p != shown) { shown = p; progress(p) }
+        }
+      }
       else frame(file, thumbMs)!!.compress(Bitmap.CompressFormat.JPEG, 92, out)
     }
     "Berhasil diekspor"

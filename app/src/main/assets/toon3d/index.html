@@ -1,5 +1,14 @@
 <!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <style>body{margin:0;background:#000}canvas{width:100vw;height:100vh;object-fit:contain}</style><canvas id=c width=1080 height=1920></canvas>
 <script>window.__wait=1</script><script src=rig.js></script><script src=fx.js></script><script src=stage.js></script><script src=film.js></script>
-<script>load(['street']).then(()=>{document.getElementById('c').toDataURL=()=>'';let s;const slow=+new URLSearchParams(location.search).get('slow')||1;document.title='READY';
+<script>// ukur waktu per frame; pilih perlambatan sekecil mungkin tanpa kehilangan frame
+async function calibrate(draw, fps) {
+  const d = []; let last = await new Promise(requestAnimationFrame);
+  for (let i = 0; i < 33; i++) { draw(i / 33); const n = await new Promise(requestAnimationFrame); if (i > 2) d.push(n - last); last = n; }
+  d.sort((a, b) => a - b);
+  return Math.min(4, Math.max(1, Math.ceil(fps * d[Math.floor(d.length * 0.9)] * 0.95 / 1000)));
+}
+load(['street']).then(async()=>{document.getElementById('c').toDataURL=()=>'';
+const slow=await calibrate(u=>frame(Math.floor(u*299)),+new URLSearchParams(location.search).get('fps')||30);
+let s;frame(0);document.title='READY:'+slow;
 requestAnimationFrame(function l(n){s??=n;frame(Math.min(299,(n-s)*.03/slow));requestAnimationFrame(l)})})</script>

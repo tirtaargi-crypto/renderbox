@@ -31,7 +31,7 @@ object Project {
         val f = File(d, n)
         if (!f.exists()) c.assets.open("toon3d/$n").use { a -> f.outputStream().use { a.copyTo(it) } }
       }
-      return "$BASE/work/" + File(d, "index.html").relativeTo(root).invariantSeparatorsPath + "?slow=4"
+      return "$BASE/work/" + File(d, "index.html").relativeTo(root).invariantSeparatorsPath + "?auto=1"
     }
     val index = root.walkTopDown().filter { it.name == "index.html" }
       .minByOrNull { it.path.length } ?: error("index.html tidak ada di zip")

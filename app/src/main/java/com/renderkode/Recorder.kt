@@ -27,16 +27,16 @@ class Recorder(private val act: Activity, private val seconds: Int, private val 
   private var finished = false
 
   private var slow = 1
+  var onProgress: (Int) -> Unit = {}
 
   @Suppress("DEPRECATION")
   fun start(url: String) {
-    slow = android.net.Uri.parse(url).getQueryParameter("slow")?.toIntOrNull() ?: 1
     val w = out.width; val h = out.height
     val r = MediaRecorder().apply {
       setVideoSource(MediaRecorder.VideoSource.SURFACE)
       setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
       setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-      setVideoSize(w, h); setVideoFrameRate(out.fps); setVideoEncodingBitRate(w * h * out.fps / 4 / slow)
+      setVideoSize(w, h); setVideoFrameRate(out.fps); setVideoEncodingBitRate(w * h * out.fps / 4)
       setOutputFile(file.absolutePath); prepare()
     }
     rec = r
@@ -62,7 +62,10 @@ class Recorder(private val act: Activity, private val seconds: Int, private val 
     }
     v.webChromeClient = object : WebChromeClient() {
       override fun onReceivedTitle(view: WebView, title: String) {
-        if (title == "READY") begin()
+        if (title.startsWith("READY") && !recording) {
+          slow = title.substringAfter(':', "1").toIntOrNull() ?: 1
+          begin()
+        }
         if (title.startsWith("ERR:")) finish(title)
       }
     }
@@ -82,6 +85,15 @@ class Recorder(private val act: Activity, private val seconds: Int, private val 
       (function f(){d.style.background=i++%2?'#000':'#010101';requestAnimationFrame(f)})()})()""", null)
     rec?.start()
     main.postDelayed({ finish(null) }, seconds * 1000L * slow)
+    val started = android.os.SystemClock.elapsedRealtime()
+    val total = seconds * 1000L * slow
+    main.post(object : Runnable {
+      override fun run() {
+        if (finished) return
+        onProgress(((android.os.SystemClock.elapsedRealtime() - started) * 90 / total).toInt().coerceAtMost(90))
+        main.postDelayed(this, 200)
+      }
+    })
   }
 
   /** Percepat rekaman lambat kembali ke kecepatan asli, lalu gabungkan audio. */
@@ -119,7 +131,8 @@ class Recorder(private val act: Activity, private val seconds: Int, private val 
     web?.destroy(); screen?.dismiss(); display?.release(); rec?.release()
     val failed = msg
     if (failed != null) done(failed)
-    else Gallery.saveAsync(act, {
+    else onProgress(95)
+    if (failed == null) Gallery.saveAsync(act, {
       if (slow > 1) File(act.cacheDir, "smooth.mp4").also { retime(file, it, null) } else file
     }, done)
   }

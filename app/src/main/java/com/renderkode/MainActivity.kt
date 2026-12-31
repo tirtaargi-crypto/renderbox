@@ -113,9 +113,10 @@ class MainActivity : Activity() {
     if (res != RESULT_OK) return
     if (req == 3 || req == 4) {
       val ms = if (req == 4) Preview.thumbMs else null
+      val dialog = android.app.AlertDialog.Builder(this).setMessage("Mengekspor 0%").setCancelable(false).show()
       Thread {
-        val msg = Gallery.export(this, uri, ms)
-        runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+        val msg = Gallery.export(this, uri, ms) { p -> runOnUiThread { dialog.setMessage("Mengekspor $p%") } }
+        runOnUiThread { dialog.dismiss(); Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
       }.start()
       return
     }
@@ -148,7 +149,7 @@ class MainActivity : Activity() {
           if (pickedName.endsWith(".zip", true)) {
             url = runCatching { Project.fromZip(this, it) }.getOrNull()
             script = Project.dir(this).walkTopDown().firstOrNull { f -> f.name == "main.py" }
-            if (url?.contains("slow=") == true) script = null
+            if (url?.contains("auto=1") == true) script = null
             val cpp = Project.dir(this).walkTopDown().firstOrNull { f -> f.name == "main.cpp" }
             if (url == null && script == null && cpp != null) text = cpp.readText()
             require(url != null || script != null || cpp != null) { "Zip butuh index.html, main.py, atau main.cpp" }
@@ -187,9 +188,9 @@ class MainActivity : Activity() {
           File(Project.dir(this), "comp.txt").writeText(text)
           File(Project.dir(this), "cfg.json").writeText(
             """{"width":${out.width},"height":${out.height},"fps":${out.fps},"durationInFrames":${n * out.fps}}""")
-          record("$url0?slow=4", n)
+          record(url0, n)
         }
-        else -> record(url ?: Project.fromCode(this, text, if (code.text.isBlank()) pickedName else "", n), n)
+        else -> record(url?.let { if ("auto=1" in it) "$it&fps=${out.fps}" else it } ?: Project.fromCode(this, text, if (code.text.isBlank()) pickedName else "", n), n)
       }
       Unit
     } catch (e: Exception) { end(e.message ?: "Gagal") }
@@ -197,8 +198,8 @@ class MainActivity : Activity() {
 
   private fun record(url: String, seconds: Int) {
     try {
-      status.text = "Merender $seconds detik, jangan tutup app..."
-      recorder = Recorder(this, seconds, output(), ::end).also { it.start(url) }
+      status.text = "Menyiapkan render $seconds detik, jangan tutup app..."
+      recorder = Recorder(this, seconds, output(), ::end).also { it.onProgress = ::progress; it.start(url) }
     } catch (e: Exception) { recorder?.finish(e.message); end("Gagal: ${e.message}") }
   }
 
@@ -212,7 +213,13 @@ class MainActivity : Activity() {
       .setType(type).putExtra(Intent.EXTRA_TITLE, name), req)
   }
 
+  private fun progress(p: Int) {
+    busy.isIndeterminate = false; busy.progress = p
+    status.text = if (p < 95) "Merender $p%, jangan tutup app..." else "Memproses video $p%..."
+  }
+
   private fun end(msg: String) {
+    busy.isIndeterminate = true
     status.text = msg; render.isEnabled = true; busy.visibility = View.INVISIBLE
     if (msg.startsWith("Siap diekspor")) review()
   }
