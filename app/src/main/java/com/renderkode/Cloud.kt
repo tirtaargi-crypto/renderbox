@@ -12,12 +12,67 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-/** Render main.py di GitHub Actions: unggah zip, pantau, unduh MP4. */
+/** Render di GitHub Actions: unggah job, pantau, unduh MP4. */
 object Cloud {
-  fun zipOf(code: String): ByteArray {
-    val out = ByteArrayOutputStream()
-    ZipOutputStream(out).use { it.putNextEntry(ZipEntry("main.py")); it.write(code.toByteArray()); it.closeEntry() }
-    return out.toByteArray()
+  /** Bungkus folder kerja + perender jadi satu zip job. */
+  fun pack(c: Context, type: String, entry: String, out: Output, seconds: Int): ByteArray {
+    val root = Project.dir(c)
+    val bytes = ByteArrayOutputStream()
+    ZipOutputStream(bytes).use { z ->
+      fun add(name: String, input: InputStream) {
+        z.putNextEntry(ZipEntry(name)); input.use { it.copyTo(z) }; z.closeEntry()
+      }
+      add("render.py", c.assets.open("cloud/render.py"))
+      add("job.json", JSONObject().put("type", type).put("entry", entry).put("width", out.width)
+        .put("height", out.height).put("fps", out.fps).put("seconds", seconds).toString().byteInputStream())
+      root.walkTopDown().filter { it.isFile }.forEach {
+        add("work/" + it.relativeTo(root).invariantSeparatorsPath, it.inputStream())
+      }
+      // aset bawaan APK yang dipakai halaman
+      val source = root.walkTopDown()
+        .filter { it.isFile && it.extension in setOf("html", "js", "mjs") && it.length() < 2_000_000 }
+        .joinToString("\n") { it.readText() }
+      if ("assets/remotion.js" in source) add("assets/remotion.js", c.assets.open("remotion.js"))
+      if ("assets/three/" in source) listOf("three.module.js", "three.core.js").forEach {
+        add("assets/three/$it", c.assets.open("three/$it"))
+      }
+    }
+    return bytes.toByteArray()
+  }
+
+  /** Cukup token: repo render privat dibuat otomatis. Kembalikan "pemilik/nama". */
+  fun setup(token: String): String {
+    val user = json("https://api.github.com/user", token).getString("login")
+    val repo = "$user/renderkode-render"
+    val check = open("https://api.github.com/repos/$repo", token, "GET", null)
+    when (check.responseCode) {
+      200 -> {}
+      404 -> json("https://api.github.com/user/repos", token, "POST",
+        JSONObject().put("name", "renderkode-render").put("private", true).put("auto_init", true))
+      else -> error("GitHub menolak (${check.responseCode}). Cek token")
+    }
+    return repo
+  }
+
+  /** Pasang atau perbarui workflow render di repo, cukup sekali. */
+  private fun install(c: Context, api: String, token: String) {
+    val url = "$api/contents/.github/workflows/render.yml"
+    val wanted = c.assets.open("cloud/render.yml").use { it.readBytes() }
+    val get = open(url, token, "GET", null)
+    val body = JSONObject().put("message", "Pasang workflow RenderKode")
+      .put("content", Base64.encodeToString(wanted, Base64.NO_WRAP))
+    when (get.responseCode) {
+      200 -> {
+        val old = JSONObject(get.inputStream.bufferedReader().use { it.readText() })
+        if (Base64.decode(old.getString("content"), Base64.DEFAULT).contentEquals(wanted)) return
+        body.put("sha", old.getString("sha"))
+      }
+      404 -> {}
+      else -> error("GitHub menolak (${get.responseCode}). Cek nama repo dan token")
+    }
+    val put = open(url, token, "PUT", body)
+    if (put.responseCode !in 200..299)
+      error("Gagal pasang workflow (${put.responseCode}). Token butuh izin Contents dan Workflows (classic: repo + workflow)")
   }
 
   private fun open(url: String, token: String?, method: String, body: JSONObject?): HttpURLConnection {
@@ -42,8 +97,8 @@ object Cloud {
   fun render(c: Context, repo: String, token: String, zip: ByteArray, alive: () -> Boolean, progress: (String, Int) -> Unit): File {
     require(zip.size < 50_000_000) { "zip maksimal 50 MB" }
     val api = "https://api.github.com/repos/$repo"
-    // pastikan workflow ada sebelum mengunggah
-    json("$api/actions/workflows/render.yml", token)
+    progress("Menyiapkan repo", 1)
+    install(c, api, token)
     progress("Mengunggah project", 3)
     val path = "$api/contents/render/job_${System.currentTimeMillis()}.zip"
     val put = json(path, token, "PUT", JSONObject().put("message", "Render dari app")
@@ -52,17 +107,21 @@ object Cloud {
     val file = put.getJSONObject("content").getString("sha")
     try {
       var id = 0L
-      val deadline = System.currentTimeMillis() + 3_600_000
+      val start = System.currentTimeMillis()
+      val deadline = start + 3 * 3_600_000
       while (true) {
         check(alive()) { "Dibatalkan" }
-        check(System.currentTimeMillis() < deadline) { "Render lebih dari 1 jam" }
+        check(System.currentTimeMillis() < deadline) { "Render lebih dari 3 jam" }
         val runs = json("$api/actions/workflows/render.yml/runs?head_sha=$sha", token).getJSONArray("workflow_runs")
-        if (runs.length() == 0) progress("Menunggu antrean GitHub", 5)
+        if (runs.length() == 0) {
+          check(System.currentTimeMillis() - start < 300_000) { "Render tidak jalan. Aktifkan Actions di repo (tab Actions)" }
+          progress("Menunggu antrean GitHub", 5)
+        }
         else {
           val run = runs.getJSONObject(0)
           id = run.getLong("id")
           if (run.getString("status") == "completed") {
-            check(run.getString("conclusion") == "success") { "main.py gagal di GitHub, buka tab Actions untuk log" }
+            check(run.getString("conclusion") == "success") { "Render gagal di GitHub, buka tab Actions untuk log" }
             break
           }
           val jobs = json("$api/actions/runs/$id/jobs", token).getJSONArray("jobs")

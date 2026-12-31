@@ -1,5 +1,8 @@
 name: Build APK
-on: [push, workflow_dispatch]
+on:
+  push:
+    paths-ignore: ['render/**']
+  workflow_dispatch:
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -15,6 +18,7 @@ jobs:
         with: { gradle-version: "8.9" }
       - name: Ekstrak proyek dan ambil three.js
         run: |
+          Z=$(ls RenderKode-v*.zip 2>/dev/null | sort -V | tail -1); [ -z "$Z" ] || unzip -o "$Z"
           mkdir -p app/src/main/assets/three
           for f in three.module.js three.core.js; do
             curl -fL "https://cdn.jsdelivr.net/npm/three@0.180.0/build/$f" -o "app/src/main/assets/three/$f"

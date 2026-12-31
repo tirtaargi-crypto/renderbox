@@ -74,11 +74,13 @@ class MainActivity : Activity() {
       startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"), 2)
     }
     music.setOnLongClickListener { Audio.picked = null; music.text = "Audio"; true }
+    val github = Ui.button(this, "GitHub") { settings() }
     val stop = Ui.button(this, "Batalkan") {
       if (pythonRunning) { job++; pythonRunning = false; end("Dibatalkan") }; recorder?.finish("Dibatalkan") }
     val play = Ui.button(this, "Review hasil") { review() }
     val send = Ui.button(this, "Bagikan") { share() }
 
+    if (config() != null) mode.view.performClick()
     root.addView(label("RENDERKODE!", 30f, Ui.TEXT).apply { setShadowLayer(1f, 7f, 7f, Ui.ACCENT) })
     val clear = Ui.button(this, "Bersihkan") { code.setText(""); picked = null; pickedName = ""; status.text = "Siap" }
     (templates + clear).chunked(3).forEach { root.addView(Ui.row(this, it)) }
@@ -86,7 +88,7 @@ class MainActivity : Activity() {
       val m = Ui.dp(this@MainActivity, 3); setMargins(m, m, m, m)
     })
     root.addView(Ui.row(this, listOf(ratio.view, quality.view, fps.view, mode.view, secs)))
-    root.addView(Ui.row(this, listOf(file, music, stop)))
+    root.addView(Ui.row(this, listOf(file, music, github, stop)))
     root.addView(Ui.row(this, listOf(render)))
     root.addView(busy); root.addView(status)
     root.addView(Ui.row(this, listOf(play, send)))
@@ -142,46 +144,60 @@ class MainActivity : Activity() {
   }
 
   private fun settings() {
-    val prefs = getSharedPreferences("cloud", 0)
-    fun field(tip: String, value: String?) = EditText(this).apply { hint = tip; setText(value); isSingleLine = true }
-    val repo = field("pemilik/nama-repo", prefs.getString("repo", ""))
-    val token = field("Token GitHub", prefs.getString("token", "")).apply {
+    val token = EditText(this).apply {
+      hint = "Tempel token di sini"; isSingleLine = true
       inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
     }
-    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(repo); addView(token) }
-    android.app.AlertDialog.Builder(this).setTitle("Render Cloud").setView(box)
-      .setPositiveButton("Simpan") { _, _ ->
-        prefs.edit().putString("repo", repo.text.toString().trim()).putString("token", token.text.toString().trim()).apply()
-        status.text = "Tersimpan. Tekan Render video."
-      }.setNegativeButton("Batal", null).show()
+    android.app.AlertDialog.Builder(this).setTitle("Sambungkan GitHub")
+      .setView(token)
+      .setPositiveButton("Sambungkan") { _, _ -> connect(token.text.toString().trim()) }
+      .setNeutralButton("Buat token") { _, _ ->
+        // halaman token dengan izin sudah tercentang
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/settings/tokens/new?scopes=repo,workflow&description=RenderKode")))
+        settings()
+      }
+      .setNegativeButton("Batal", null).show()
   }
 
-  private fun cloud() {
+  private fun connect(token: String) {
+    if (token.isEmpty()) return settings()
+    status.text = "Menyambungkan..."
+    Thread {
+      try {
+        val repo = Cloud.setup(token)
+        getSharedPreferences("cloud", 0).edit().putString("repo", repo).putString("token", token).apply()
+        runOnUiThread {
+          if (mode.index == 0) mode.view.performClick()
+          status.text = "Tersambung. Tekan Render video."
+        }
+      } catch (e: Exception) { runOnUiThread { status.text = "Gagal: ${e.message}" } }
+    }.start()
+  }
+
+  private fun config(): Pair<String, String>? {
     val prefs = getSharedPreferences("cloud", 0)
     val repo = prefs.getString("repo", "").orEmpty()
     val token = prefs.getString("token", "").orEmpty()
-    if (!Regex("[\\w.-]+/[\\w.-]+").matches(repo) || token.isEmpty()) return settings()
-    val text = code.text.toString()
-    val uri = picked
-    val isZip = pickedName.endsWith(".zip", true)
-    require(text.isNotBlank() || (uri != null && (isZip || pickedName.endsWith(".py", true)))) { "Pilih zip atau main.py dulu" }
+    return if (Regex("[\\w.-]+/[\\w.-]+").matches(repo) && token.isNotEmpty()) repo to token else null
+  }
+
+  private fun cloud(type: String, entry: String, out: Output, seconds: Int) {
+    val (repo, token) = config() ?: return settings()
     val id = ++job
     pythonRunning = true
     render.isEnabled = false; busy.visibility = View.VISIBLE
+    status.text = "Menyiapkan file..."
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     Thread {
       try {
-        val bytes = if (text.isNotBlank()) Cloud.zipOf(text) else {
-          val raw = contentResolver.openInputStream(uri!!)!!.use { it.readBytes() }
-          if (isZip) raw else Cloud.zipOf(String(raw))
-        }
+        val bytes = Cloud.pack(this, type, entry, out, seconds)
         val video = Cloud.render(this, repo, token, bytes, { id == job }) { label, p ->
           runOnUiThread { if (id == job) { busy.isIndeterminate = false; busy.progress = p; status.text = "$label $p%" } }
         }
         runOnUiThread {
           if (id == job) {
             pythonRunning = false
-            Project.dir(this).deleteRecursively()
+            // folder kerja dibiarkan supaya audio di dalam zip ikut digabung
             Gallery.saveAsync(this, { video }, ::end)
           }
         }
@@ -193,7 +209,7 @@ class MainActivity : Activity() {
 
   private fun go() {
     try {
-      if (mode.index == 1) return cloud()
+      if (mode.index == 1 && config() == null) return settings()
       var text = code.text.toString()
       var script: File? = null
       var url: String? = null
@@ -221,11 +237,18 @@ class MainActivity : Activity() {
           .joinToString("\n") { it.readText() }
       }
       val n = (secs.text.toString().toIntOrNull() ?: Duration.detect(source) ?: Audio.seconds() ?: 10).coerceIn(1, 300)
-      render.isEnabled = false; busy.visibility = View.VISIBLE
-      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       val py = script
       val out = output()
+      if (mode.index == 0) {
+        render.isEnabled = false; busy.visibility = View.VISIBLE
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      }
+      // Cloud: file yang sudah disiapkan di atas dikirim ke GitHub, bukan direkam di HP
+      fun run(url: String) =
+        if (mode.index == 1) cloud("web", url.removePrefix("$BASE/"), out, n) else record(url, n)
       when {
+        py != null && mode.index == 1 ->
+          cloud("python", py.relativeTo(Project.dir(this)).invariantSeparatorsPath, out, n)
         py != null -> {
           status.text = "Menjalankan main.py..."
           val id = ++job
@@ -242,9 +265,9 @@ class MainActivity : Activity() {
           File(Project.dir(this), "comp.txt").writeText(text)
           File(Project.dir(this), "cfg.json").writeText(
             """{"width":${out.width},"height":${out.height},"fps":${out.fps},"durationInFrames":${n * out.fps}}""")
-          record(url0, n)
+          run(url0)
         }
-        else -> record(url?.let { if ("auto=1" in it) "$it&fps=${out.fps}" else it } ?: Project.fromCode(this, text, if (code.text.isBlank()) pickedName else "", n), n)
+        else -> run(url?.let { if ("auto=1" in it) "$it&fps=${out.fps}" else it } ?: Project.fromCode(this, text, if (code.text.isBlank()) pickedName else "", n))
       }
       Unit
     } catch (e: Exception) { end(e.message ?: "Gagal") }

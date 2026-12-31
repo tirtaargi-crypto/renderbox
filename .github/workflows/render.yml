@@ -1,0 +1,33 @@
+# renderkode-cloud-v2 (dipasang otomatis oleh APK)
+name: Render video
+on:
+  push:
+    paths: ['render/*.zip']
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Pasang alat render
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg g++ fonts-noto-color-emoji
+          pip install -q numpy opencv-python-headless scipy pillow playwright
+          playwright install --with-deps chromium
+      - name: Render
+        run: |
+          ZIP=$(git diff --name-only --diff-filter=A HEAD~1 HEAD -- 'render/*.zip' | head -1)
+          [ -n "$ZIP" ] || { echo "Tidak ada zip baru"; exit 1; }
+          mkdir -p kerja hasil && unzip -q "$ZIP" -d kerja
+          REQ=$(find kerja/work -name requirements.txt | head -1)
+          [ -z "$REQ" ] || pip install -q -r "$REQ"
+          HASIL="$GITHUB_WORKSPACE/hasil" python kerja/render.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hasil-video
+          path: hasil/video.mp4
+          if-no-files-found: error
+          retention-days: 3
