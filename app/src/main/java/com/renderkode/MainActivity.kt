@@ -1,0 +1,166 @@
+package com.renderkode
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.text.InputType
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.*
+import android.view.View
+import android.content.res.ColorStateList
+import java.io.File
+
+class MainActivity : Activity() {
+  private lateinit var code: EditText
+  private lateinit var secs: EditText
+  private lateinit var status: TextView
+  private lateinit var render: Button
+  private var picked: Uri? = null
+  private var pickedName = ""
+  private var recorder: Recorder? = null
+  private var remotion: RemotionRender? = null
+
+  private lateinit var ratio: Ui.Choice
+  private lateinit var quality: Ui.Choice
+  private lateinit var fps: Ui.Choice
+  private lateinit var busy: ProgressBar
+
+  override fun onCreate(s: Bundle?) {
+    super.onCreate(s)
+    window.statusBarColor = Ui.BG; window.navigationBarColor = Ui.BG
+    val pad = Ui.dp(this, 16)
+    val root = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad)
+      setBackgroundColor(Ui.BG); fitsSystemWindows = true
+    }
+    fun label(t: String, size: Float, color: Int) = TextView(this).apply {
+      text = t; textSize = size; setTextColor(color); setPadding(0, 0, 0, pad / 2)
+    }
+    code = EditText(this).apply {
+      hint = "Tempel HTML, CSS, three.js, Remotion, Python, atau C++"
+      setTextColor(Ui.TEXT); setHintTextColor(Ui.MUTED); textSize = 13f
+      typeface = android.graphics.Typeface.MONOSPACE; gravity = Gravity.TOP
+      background = Ui.box(this@MainActivity, Ui.SURFACE); setPadding(pad, pad, pad, pad)
+      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    }
+    secs = EditText(this).apply {
+      hint = "10 detik"; inputType = InputType.TYPE_CLASS_NUMBER; gravity = Gravity.CENTER
+      setTextColor(Ui.TEXT); setHintTextColor(Ui.MUTED); background = Ui.box(this@MainActivity, Ui.SURFACE)
+    }
+    ratio = Ui.Choice(this, listOf("9:16", "16:9", "1:1"))
+    quality = Ui.Choice(this, listOf("720p", "1080p"))
+    fps = Ui.Choice(this, listOf("30 fps", "60 fps"))
+    status = label("Siap", 13f, Ui.MUTED)
+    busy = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+      isIndeterminate = true; visibility = View.INVISIBLE
+      indeterminateTintList = ColorStateList.valueOf(Ui.ACCENT)
+    }
+    render = Ui.button(this, "Render video", Ui.ACCENT) { go() }
+    val templates = TEMPLATES.map { (name, body) ->
+      Ui.button(this, name) { code.setText(body); picked = null; pickedName = "" }
+    }
+    val file = Ui.button(this, "Buka file atau zip") {
+      startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1)
+    }
+    val stop = Ui.button(this, "Batalkan") { recorder?.finish("Dibatalkan"); remotion?.finish("Dibatalkan") }
+    val play = Ui.button(this, "Putar hasil") { share(Intent.ACTION_VIEW) }
+    val send = Ui.button(this, "Bagikan") { share(Intent.ACTION_SEND) }
+
+    root.addView(label("RenderKode", 22f, Ui.TEXT))
+    root.addView(Ui.row(this, templates))
+    root.addView(code, LinearLayout.LayoutParams(-1, 0, 1f))
+    root.addView(Ui.row(this, listOf(ratio.view, quality.view, fps.view, secs)))
+    root.addView(Ui.row(this, listOf(file, stop)))
+    root.addView(render, LinearLayout.LayoutParams(-1, Ui.dp(this, 56)))
+    root.addView(busy); root.addView(status)
+    root.addView(Ui.row(this, listOf(play, send)))
+    setContentView(root)
+  }
+
+  private fun output(): Output {
+    val short = if (quality.index == 0) 720 else 1080
+    val long = short * 16 / 9
+    val f = if (fps.index == 0) 30 else 60
+    return when (ratio.index) { 0 -> Output(short, long, f); 1 -> Output(long, short, f); else -> Output(short, short, f) }
+  }
+
+  private fun share(action: String) {
+    val uri = Gallery.last ?: return run { status.text = "Belum ada hasil render" }
+    val intent = Intent(action).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    if (action == Intent.ACTION_SEND) intent.setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri)
+    else intent.setDataAndType(uri, "video/mp4")
+    startActivity(Intent.createChooser(intent, null))
+  }
+
+  override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+    val uri = data?.data ?: return
+    if (res != RESULT_OK) return
+    picked = uri
+    contentResolver.query(uri, null, null, null, null)?.use {
+      if (it.moveToFirst()) pickedName = it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+    }
+    code.setText("")
+    status.text = "File: $pickedName"
+  }
+
+  private fun go() {
+    try {
+      var text = code.text.toString()
+      var script: File? = null
+      var url: String? = null
+      if (text.isBlank()) {
+        val uri = picked ?: error("Isi kode atau pilih file dulu")
+        contentResolver.openInputStream(uri)!!.use {
+          if (pickedName.endsWith(".zip", true)) {
+            url = runCatching { Project.fromZip(this, it) }.getOrNull()
+            script = Project.dir(this).walkTopDown().firstOrNull { f -> f.name == "main.py" }
+            val cpp = Project.dir(this).walkTopDown().firstOrNull { f -> f.name == "main.cpp" }
+            if (url == null && script == null && cpp != null) text = cpp.readText()
+            require(url != null || script != null || cpp != null) { "Zip butuh index.html, main.py, atau main.cpp" }
+          } else text = it.bufferedReader().readText()
+        }
+      }
+      val isPy = pickedName.endsWith(".py") && code.text.isBlank() && "def draw(" !in text
+      if (script == null && (isPy || "__main__" in text || "environ[\"OUT\"]" in text)) {
+        Project.fromCode(this, "<p>", "index.html")
+        script = File(Project.dir(this), "main.py").apply { writeText(text) }
+      }
+      val n = (secs.text.toString().toIntOrNull() ?: 10).coerceIn(1, 300)
+      render.isEnabled = false; busy.visibility = View.VISIBLE
+      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      val py = script
+      val out = output()
+      when {
+        py != null -> {
+          status.text = "Menjalankan main.py..."
+          Thread {
+            try {
+              val (player, length) = NativePython.run(this, py, out.fps)
+              runOnUiThread { record(player, length) }
+            } catch (e: Exception) { runOnUiThread { end("Gagal: ${e.message}") } }
+          }.start()
+        }
+        Regex("from\\s+['\"]remotion['\"]").containsMatchIn(text) ->
+          remotion = RemotionRender(this, { status.text = it }, ::end).also { it.start(text, out, n) }
+        else -> record(url ?: Project.fromCode(this, text, if (code.text.isBlank()) pickedName else ""), n)
+      }
+      Unit
+    } catch (e: Exception) { end(e.message ?: "Gagal") }
+  }
+
+  private fun record(url: String, seconds: Int) {
+    try {
+      status.text = "Merender $seconds detik, jangan tutup app..."
+      recorder = Recorder(this, seconds, output(), ::end).also { it.start(url) }
+    } catch (e: Exception) { recorder?.finish(e.message); end("Gagal: ${e.message}") }
+  }
+
+  private fun end(msg: String) { status.text = msg; render.isEnabled = true; busy.visibility = View.INVISIBLE }
+
+  override fun onStop() {
+    super.onStop(); recorder?.finish("Dibatalkan"); remotion?.finish("Dibatalkan")
+  }
+}
