@@ -1,40 +1,46 @@
 package com.renderkode
 
-import android.content.ContentValues
-import android.content.Context
-import android.provider.MediaStore
+import android.app.Activity
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import java.io.File
 
+/** Hasil render disimpan sementara; baru keluar dari app lewat Ekspor. */
 object Gallery {
-  var last: android.net.Uri? = null
-  fun saveThumb(c: Context, bmp: android.graphics.Bitmap) {
-    val values = ContentValues().apply {
-      put(MediaStore.Images.Media.DISPLAY_NAME, "thumb_${System.currentTimeMillis()}.jpg")
-      put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-      put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RenderKode")
-    }
-    val uri = c.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
-    c.contentResolver.openOutputStream(uri)!!.use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
-  }
-  /** Simpan di thread latar supaya UI tidak macet saat audio diproses. */
-  fun saveAsync(act: android.app.Activity, prepare: () -> File, done: (String) -> Unit) {
+  var last: File? = null
+
+  private fun folder(c: android.content.Context) = File(c.filesDir, "history").apply { mkdirs() }
+  fun history(c: android.content.Context) = folder(c).listFiles().orEmpty().sortedByDescending { it.name }
+
+  fun saveAsync(act: Activity, prepare: () -> File, done: (String) -> Unit) {
     Thread {
-      val msg = try { save(act, prepare()) } catch (e: Exception) { "Gagal simpan: ${e.message}" }
+      val msg = try {
+        val video = prepare()
+        var note = ""
+        val file = try { Audio.apply(act, video) } catch (e: Exception) { note = " (tanpa audio: ${e.message})"; video }
+        last = file.copyTo(File(folder(act), "render_${System.currentTimeMillis()}.mp4"))
+        history(act).drop(20).forEach { it.delete() }
+        "Siap diekspor$note"
+      } catch (e: Exception) { "Gagal: ${e.message}" }
       act.runOnUiThread { done(msg) }
     }.start()
   }
 
-  fun save(c: Context, video: File): String {
-    var note = ""
-    val file = try { Audio.apply(c, video) } catch (e: Exception) { note = " (tanpa audio: ${e.message})"; video }
-    val values = ContentValues().apply {
-      put(MediaStore.Video.Media.DISPLAY_NAME, "render_${System.currentTimeMillis()}.mp4")
-      put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-      put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/RenderKode")
-    }
-    val uri = c.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)!!
-    c.contentResolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
-    last = uri
-    return "Tersimpan di Movies/RenderKode$note"
+  fun frame(file: File, ms: Int): Bitmap? {
+    val m = MediaMetadataRetriever()
+    return try {
+      m.setDataSource(file.path)
+      m.getFrameAtTime(ms * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+    } finally { m.release() }
   }
+
+  fun export(act: Activity, target: Uri, thumbMs: Int?): String = try {
+    val file = last!!
+    act.contentResolver.openOutputStream(target)!!.use { out ->
+      if (thumbMs == null) file.inputStream().use { it.copyTo(out) }
+      else frame(file, thumbMs)!!.compress(Bitmap.CompressFormat.JPEG, 92, out)
+    }
+    "Berhasil diekspor"
+  } catch (e: Exception) { "Gagal ekspor: ${e.message}" }
 }

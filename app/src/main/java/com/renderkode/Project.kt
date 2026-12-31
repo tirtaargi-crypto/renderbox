@@ -38,10 +38,16 @@ object Project {
     return "$BASE/work/" + index.relativeTo(root).invariantSeparatorsPath
   }
 
-  fun fromCode(c: Context, code: String, name: String): String {
+  fun fromCode(c: Context, code: String, name: String, seconds: Int = 10): String {
     val t = code.trimStart()
     val ext = name.substringAfterLast('.', "").lowercase()
     reset(c)
+    if (Extra.isShader(code, ext) || Extra.isShowOnly(code, ext)) {
+      File(dirCache!!, "source.txt").writeText(code)
+      val page = if (Extra.isShader(code, ext)) Extra.SHADER else Extra.TYPING
+      File(dirCache!!, "index.html").writeText("<meta charset=\"utf-8\">" + page)
+      return "$BASE/work/index.html?d=$seconds"
+    }
     val html = when {
       ext == "html" || t.startsWith("<") -> code
       ext in listOf("cpp", "cc", "c") || "void draw(" in code -> cpp(code)

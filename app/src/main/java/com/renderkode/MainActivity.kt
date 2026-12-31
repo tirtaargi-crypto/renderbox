@@ -21,14 +21,12 @@ class MainActivity : Activity() {
   private var picked: Uri? = null
   private var pickedName = ""
   private var recorder: Recorder? = null
-  private var remotion: RemotionRender? = null
 
   private lateinit var ratio: Ui.Choice
   private lateinit var quality: Ui.Choice
   private lateinit var fps: Ui.Choice
   private lateinit var busy: ProgressBar
 
-  private lateinit var thumb: ImageView
   private lateinit var music: Button
   private var job = 0
   private var pythonRunning = false
@@ -39,7 +37,6 @@ class MainActivity : Activity() {
     val pad = Ui.dp(this, 16)
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad)
-      setBackgroundColor(Ui.BG); fitsSystemWindows = true
     }
     fun label(t: String, size: Float, color: Int) = TextView(this).apply {
       text = t; textSize = size; setTextColor(color); typeface = resources.getFont(if (size > 20f) R.font.poppins_bold else R.font.poppins_medium); setPadding(0, 0, 0, pad / 2)
@@ -67,29 +64,29 @@ class MainActivity : Activity() {
     val templates = TEMPLATES.map { (name, body) ->
       Ui.button(this, name) { code.setText(body); picked = null; pickedName = "" }
     }
-    val file = Ui.button(this, "Buka file atau zip") {
+    val file = Ui.button(this, "Buka file") {
       startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1)
     }
-    music = Ui.button(this, "Tambah audio") {
+    music = Ui.button(this, "Audio") {
       startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"), 2)
     }
-    music.setOnLongClickListener { Audio.picked = null; music.text = "Tambah audio"; true }
+    music.setOnLongClickListener { Audio.picked = null; music.text = "Audio"; true }
     val stop = Ui.button(this, "Batalkan") {
-      if (pythonRunning) { job++; pythonRunning = false; end("Dibatalkan") }; recorder?.finish("Dibatalkan"); remotion?.finish("Dibatalkan") }
-    val play = Ui.button(this, "Putar hasil") { share(Intent.ACTION_VIEW) }
-    val send = Ui.button(this, "Bagikan") { share(Intent.ACTION_SEND) }
+      if (pythonRunning) { job++; pythonRunning = false; end("Dibatalkan") }; recorder?.finish("Dibatalkan") }
+    val play = Ui.button(this, "Review hasil") { review() }
+    val send = Ui.button(this, "Bagikan") { share() }
 
-    root.addView(label("RenderKode", 28f, Ui.TEXT))
+    root.addView(label("RENDERKODE!", 30f, Ui.TEXT).apply { setShadowLayer(1f, 7f, 7f, Ui.ACCENT) })
     root.addView(Ui.row(this, templates))
     root.addView(code, LinearLayout.LayoutParams(-1, 0, 1f))
     root.addView(Ui.row(this, listOf(ratio.view, quality.view, fps.view, secs)))
     root.addView(Ui.row(this, listOf(file, music, stop)))
     root.addView(render, LinearLayout.LayoutParams(-1, Ui.dp(this, 56)))
-    thumb = ImageView(this).apply { visibility = View.GONE; setOnClickListener { share(Intent.ACTION_VIEW) } }
-    root.addView(thumb, LinearLayout.LayoutParams(-1, Ui.dp(this, 140)))
     root.addView(busy); root.addView(status)
     root.addView(Ui.row(this, listOf(play, send)))
-    setContentView(root)
+    setContentView(Shell.wrap(this, root) { Gallery.last = it; review() })
+    @Suppress("DEPRECATION")
+    window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
   }
 
   private fun output(): Output {
@@ -99,17 +96,25 @@ class MainActivity : Activity() {
     return when (ratio.index) { 0 -> Output(short, long, f); 1 -> Output(long, short, f); else -> Output(short, short, f) }
   }
 
-  private fun share(action: String) {
-    val uri = Gallery.last ?: return run { status.text = "Belum ada hasil render" }
-    val intent = Intent(action).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    if (action == Intent.ACTION_SEND) intent.setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri)
-    else intent.setDataAndType(uri, "video/mp4")
+  private fun share() {
+    val file = Gallery.last ?: return run { status.text = "Belum ada hasil render" }
+    val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
+    val intent = Intent(Intent.ACTION_SEND).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      .setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri)
     startActivity(Intent.createChooser(intent, null))
   }
 
   override fun onActivityResult(req: Int, res: Int, data: Intent?) {
     val uri = data?.data ?: return
     if (res != RESULT_OK) return
+    if (req == 3 || req == 4) {
+      val ms = if (req == 4) Preview.thumbMs else null
+      Thread {
+        val msg = Gallery.export(this, uri, ms)
+        runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+      }.start()
+      return
+    }
     if (req == 2) {
       try {
         val copy = File(cacheDir, "picked_audio")
@@ -168,9 +173,14 @@ class MainActivity : Activity() {
             } catch (e: Exception) { runOnUiThread { if (id == job) { pythonRunning = false; end("Gagal: ${e.message}") } } }
           }.start()
         }
-        Regex("from\\s+['\"]remotion['\"]").containsMatchIn(text) ->
-          remotion = RemotionRender(this, { status.text = it }, ::end).also { it.start(text, out, n) }
-        else -> record(url ?: Project.fromCode(this, text, if (code.text.isBlank()) pickedName else ""), n)
+        Regex("from\\s+['\"]remotion['\"]").containsMatchIn(text) -> {
+          val url0 = Project.fromCode(this, "<div id=\"root\"></div><script>window.__wait=1</script><script src=\"$BASE/assets/remotion.js\"></script>", "index.html")
+          File(Project.dir(this), "comp.txt").writeText(text)
+          File(Project.dir(this), "cfg.json").writeText(
+            """{"width":${out.width},"height":${out.height},"fps":${out.fps},"durationInFrames":${n * out.fps}}""")
+          record("$url0?slow=4", n)
+        }
+        else -> record(url ?: Project.fromCode(this, text, if (code.text.isBlank()) pickedName else "", n), n)
       }
       Unit
     } catch (e: Exception) { end(e.message ?: "Gagal") }
@@ -183,22 +193,22 @@ class MainActivity : Activity() {
     } catch (e: Exception) { recorder?.finish(e.message); end("Gagal: ${e.message}") }
   }
 
-  private fun showThumb() {
-    val uri = Gallery.last ?: return
-    runCatching {
-      val m = android.media.MediaMetadataRetriever()
-      m.setDataSource(this, uri)
-      val ms = m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
-      val bmp = m.getFrameAtTime(ms * 660)!!
-      m.release()
-      thumb.setImageBitmap(bmp); thumb.visibility = View.VISIBLE
-      Gallery.saveThumb(this, bmp)
-    }
+  private fun review() {
+    val file = Gallery.last ?: return run { status.text = "Belum ada hasil render" }
+    Preview.show(this, file, { create("video/mp4", "render.mp4", 3) }, { create("image/jpeg", "thumbnail.jpg", 4) }, ::share)
   }
 
-  private fun end(msg: String) { if (msg.startsWith("Tersimpan")) showThumb(); status.text = msg; render.isEnabled = true; busy.visibility = View.INVISIBLE }
+  private fun create(type: String, name: String, req: Int) {
+    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+      .setType(type).putExtra(Intent.EXTRA_TITLE, name), req)
+  }
+
+  private fun end(msg: String) {
+    status.text = msg; render.isEnabled = true; busy.visibility = View.INVISIBLE
+    if (msg.startsWith("Siap diekspor")) review()
+  }
 
   override fun onStop() {
-    super.onStop(); recorder?.finish("Dibatalkan"); remotion?.finish("Dibatalkan")
+    super.onStop(); recorder?.finish("Dibatalkan")
   }
 }
