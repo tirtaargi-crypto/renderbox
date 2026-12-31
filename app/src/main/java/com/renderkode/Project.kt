@@ -24,6 +24,15 @@ object Project {
         f.outputStream().use { out -> z.copyTo(out) }
       }
     }
+    val film = root.walkTopDown().firstOrNull { it.name == "film.js" }
+    if (film != null) {
+      val d = film.parentFile!!
+      for (n in listOf("index.html", "street.jpg", "street_t.png", "audio.m4a")) {
+        val f = File(d, n)
+        if (!f.exists()) c.assets.open("toon3d/$n").use { a -> f.outputStream().use { a.copyTo(it) } }
+      }
+      return "$BASE/work/" + File(d, "index.html").relativeTo(root).invariantSeparatorsPath + "?slow=4"
+    }
     val index = root.walkTopDown().filter { it.name == "index.html" }
       .minByOrNull { it.path.length } ?: error("index.html tidak ada di zip")
     return "$BASE/work/" + index.relativeTo(root).invariantSeparatorsPath

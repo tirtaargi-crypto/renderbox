@@ -4,7 +4,11 @@ import android.app.Activity
 import android.app.Presentation
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaMuxer
 import android.media.MediaRecorder
+import java.nio.ByteBuffer
 import android.os.Handler
 import android.os.Looper
 import android.webkit.*
@@ -22,14 +26,17 @@ class Recorder(private val act: Activity, private val seconds: Int, private val 
   private var recording = false
   private var finished = false
 
+  private var slow = 1
+
   @Suppress("DEPRECATION")
   fun start(url: String) {
+    slow = android.net.Uri.parse(url).getQueryParameter("slow")?.toIntOrNull() ?: 1
     val w = out.width; val h = out.height
     val r = MediaRecorder().apply {
       setVideoSource(MediaRecorder.VideoSource.SURFACE)
       setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
       setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-      setVideoSize(w, h); setVideoFrameRate(out.fps); setVideoEncodingBitRate(w * h * out.fps / 4)
+      setVideoSize(w, h); setVideoFrameRate(out.fps); setVideoEncodingBitRate(w * h * out.fps / 4 / slow)
       setOutputFile(file.absolutePath); prepare()
     }
     rec = r
@@ -74,7 +81,33 @@ class Recorder(private val act: Activity, private val seconds: Int, private val 
       document.documentElement.appendChild(d);let i=0;
       (function f(){d.style.background=i++%2?'#000':'#010101';requestAnimationFrame(f)})()})()""", null)
     rec?.start()
-    main.postDelayed({ finish(null) }, seconds * 1000L)
+    main.postDelayed({ finish(null) }, seconds * 1000L * slow)
+  }
+
+  /** Percepat rekaman lambat kembali ke kecepatan asli, lalu gabungkan audio. */
+  private fun retime(src: File, dst: File, audio: File?) {
+    val mux = MediaMuxer(dst.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    val inputs = listOfNotNull(src to slow, audio?.let { it to 1 }).map { (f, div) ->
+      val ex = MediaExtractor().apply { setDataSource(f.path); selectTrack(0) }
+      Triple(ex, mux.addTrack(ex.getTrackFormat(0)), div)
+    }
+    mux.start()
+    val buf = ByteBuffer.allocate(8 shl 20)
+    val info = MediaCodec.BufferInfo()
+    for ((ex, track, div) in inputs) {
+      var first = -1L
+      while (true) {
+        val n = ex.readSampleData(buf, 0)
+        if (n < 0) break
+        if (first < 0) first = ex.sampleTime
+        val key = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+        info.set(0, n, (ex.sampleTime - first) / div, key)
+        mux.writeSampleData(track, buf, info)
+        ex.advance()
+      }
+      ex.release()
+    }
+    mux.stop(); mux.release()
   }
 
   fun finish(error: String?) {
@@ -82,11 +115,12 @@ class Recorder(private val act: Activity, private val seconds: Int, private val 
     finished = true
     main.removeCallbacksAndMessages(null)
     var msg = error
-    try {
-      if (recording) rec?.stop()
-      if (msg == null) msg = Gallery.save(act, file)
-    } catch (e: Exception) { msg = "Gagal: ${e.message}" }
+    try { if (recording) rec?.stop() } catch (e: Exception) { msg = msg ?: "Gagal: ${e.message}" }
     web?.destroy(); screen?.dismiss(); display?.release(); rec?.release()
-    done(msg ?: "Selesai")
+    val failed = msg
+    if (failed != null) done(failed)
+    else Gallery.saveAsync(act, {
+      if (slow > 1) File(act.cacheDir, "smooth.mp4").also { retime(file, it, null) } else file
+    }, done)
   }
 }

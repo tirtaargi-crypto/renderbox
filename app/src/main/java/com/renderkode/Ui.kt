@@ -16,7 +16,7 @@ object Ui {
   fun box(c: Context, color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(c, 10).toFloat() }
 
   fun button(c: Context, label: String, color: Int = SURFACE, onClick: () -> Unit) = Button(c).apply {
-    text = label; isAllCaps = false; setTextColor(TEXT); background = box(c, color)
+    text = label; isAllCaps = false; typeface = c.resources.getFont(R.font.poppins_medium); textSize = 13f; setTextColor(TEXT); background = box(c, color)
     stateListAnimator = null; setOnClickListener { onClick() }
   }
 

@@ -1,0 +1,5 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<style>body{margin:0;background:#000}canvas{width:100vw;height:100vh;object-fit:contain}</style><canvas id=c width=1080 height=1920></canvas>
+<script>window.__wait=1</script><script src=rig.js></script><script src=fx.js></script><script src=stage.js></script><script src=film.js></script>
+<script>load(['street']).then(()=>{document.getElementById('c').toDataURL=()=>'';let s;const slow=+new URLSearchParams(location.search).get('slow')||1;document.title='READY';
+requestAnimationFrame(function l(n){s??=n;frame(Math.min(299,(n-s)*.03/slow));requestAnimationFrame(l)})})</script>

@@ -37,7 +37,11 @@ class RemotionRender(private val act: Activity, private val status: (String) -> 
   @JavascriptInterface fun chunk(data: String) = file.appendBytes(Base64.decode(data, Base64.DEFAULT))
   @JavascriptInterface fun fail(msg: String) = act.runOnUiThread { finish("Gagal: $msg") }
   @JavascriptInterface fun done() = act.runOnUiThread {
-    finish(try { Gallery.save(act, file) } catch (e: Exception) { "Gagal simpan: ${e.message}" })
+    val v = web ?: return@runOnUiThread
+    web = null
+    (v.parent as? ViewGroup)?.removeView(v)
+    v.destroy()
+    Gallery.saveAsync(act, { file }, done)
   }
 
   fun finish(msg: String) {
