@@ -17,6 +17,15 @@ object Audio {
     it.extension.lowercase() in EXT && it.nameWithoutExtension.lowercase() in NAMES
   }
 
+  /** Panjang audio pilihan, dipakai untuk durasi otomatis. */
+  fun seconds(): Int? = picked?.let { f ->
+    val m = MediaMetadataRetriever()
+    try {
+      m.setDataSource(f.path)
+      m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let { ((it + 999) / 1000).toInt() }
+    } catch (e: Exception) { null } finally { m.release() }
+  }
+
   private class Pcm(val data: ByteArray, val rate: Int, val channels: Int)
 
   private fun decode(src: File, maxUs: Long): Pcm {

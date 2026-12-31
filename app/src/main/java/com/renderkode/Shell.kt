@@ -22,21 +22,35 @@ object Shell {
     pages.forEach { body.addView(it) }
     fillAbout(act, about)
     val names = listOf("Render", "Riwayat", "Tentang")
-    lateinit var tabs: List<Button>
+    val icons = listOf(R.drawable.nav_render, R.drawable.nav_history, R.drawable.nav_about)
+    val panel = LinearLayout(act).apply { background = Ui.box(act, Ui.SURFACE) }
+    panel.setPadding(Ui.dp(act, 2), Ui.dp(act, 2), Ui.dp(act, 5), Ui.dp(act, 5))
+    val tabs = names.mapIndexed { i, n ->
+      LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; contentDescription = n
+        addView(ImageView(act).apply { setImageResource(icons[i]) }, LinearLayout.LayoutParams(Ui.dp(act, 22), Ui.dp(act, 22)))
+        addView(TextView(act).apply {
+          text = n; setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 11f); setTextColor(Ui.TEXT)
+          typeface = resources.getFont(R.font.poppins_bold); gravity = Gravity.CENTER; includeFontPadding = false
+          setPadding(0, Ui.dp(act, 3), 0, 0)
+        })
+        panel.addView(this, LinearLayout.LayoutParams(0, Ui.dp(act, 54), 1f))
+      }
+    }
     fun select(i: Int) {
       pages.forEachIndexed { n, p -> p.visibility = if (n == i) View.VISIBLE else View.GONE }
-      tabs.forEachIndexed { n, t ->
-        t.background = Ui.box(act, if (n == i) Ui.YELLOW else Ui.SURFACE)
-      }
+      tabs.forEachIndexed { n, t -> t.setBackgroundColor(if (n == i) Ui.YELLOW else 0) }
       if (i == 1) fillHistory(act, history, open)
     }
-    tabs = names.mapIndexed { i, n -> Ui.button(act, n) { select(i) } }
+    tabs.forEachIndexed { i, t -> t.setOnClickListener { select(i) } }
     select(0)
     return LinearLayout(act).apply {
       orientation = LinearLayout.VERTICAL; fitsSystemWindows = true
       background = Ui.halftone(act)
       addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
-      addView(Ui.row(act, tabs))
+      addView(panel, LinearLayout.LayoutParams(-1, -2).apply {
+        val m = Ui.dp(act, 10); setMargins(m, 0, m, m)
+      })
     }
   }
 

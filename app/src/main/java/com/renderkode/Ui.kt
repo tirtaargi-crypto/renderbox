@@ -38,7 +38,8 @@ object Ui {
   fun button(c: Context, label: String, color: Int = SURFACE, onClick: () -> Unit) = Button(c).apply {
     text = label; isAllCaps = false; typeface = c.resources.getFont(R.font.poppins_bold); maxLines = 1; minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
     setPadding(dp(c, 4), 0, dp(c, 4), 0)
-    setAutoSizeTextTypeUniformWithConfiguration(9, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+    setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13f); includeFontPadding = false; gravity = android.view.Gravity.CENTER
+    ellipsize = android.text.TextUtils.TruncateAt.END
     setTextColor(if (color == ACCENT) SURFACE else TEXT); background = box(c, color)
     stateListAnimator = null; setOnClickListener { onClick() }
   }

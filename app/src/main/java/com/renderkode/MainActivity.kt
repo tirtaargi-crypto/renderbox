@@ -49,7 +49,7 @@ class MainActivity : Activity() {
       inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
     }
     secs = EditText(this).apply {
-      hint = "10 detik"; inputType = InputType.TYPE_CLASS_NUMBER; gravity = Gravity.CENTER
+      hint = "Auto"; setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13f); setPadding(0, 0, 0, 0); includeFontPadding = false; inputType = InputType.TYPE_CLASS_NUMBER; gravity = Gravity.CENTER
       setTextColor(Ui.TEXT); setHintTextColor(Ui.MUTED); background = Ui.box(this@MainActivity, Ui.SURFACE)
     }
     ratio = Ui.Choice(this, listOf("9:16", "16:9", "1:1"))
@@ -64,7 +64,7 @@ class MainActivity : Activity() {
     val templates = TEMPLATES.map { (name, body) ->
       Ui.button(this, name) { code.setText(body); picked = null; pickedName = "" }
     }
-    val file = Ui.button(this, "Buka file") {
+    val file = Ui.button(this, "Export file") {
       startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1)
     }
     music = Ui.button(this, "Audio") {
@@ -77,14 +77,18 @@ class MainActivity : Activity() {
     val send = Ui.button(this, "Bagikan") { share() }
 
     root.addView(label("RENDERKODE!", 30f, Ui.TEXT).apply { setShadowLayer(1f, 7f, 7f, Ui.ACCENT) })
-    root.addView(Ui.row(this, templates))
-    root.addView(code, LinearLayout.LayoutParams(-1, 0, 1f))
+    val clear = Ui.button(this, "Bersihkan") { code.setText(""); picked = null; pickedName = ""; status.text = "Siap" }
+    (templates + clear).chunked(3).forEach { root.addView(Ui.row(this, it)) }
+    root.addView(code, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+      val m = Ui.dp(this@MainActivity, 3); setMargins(m, m, m, m)
+    })
     root.addView(Ui.row(this, listOf(ratio.view, quality.view, fps.view, secs)))
     root.addView(Ui.row(this, listOf(file, music, stop)))
-    root.addView(render, LinearLayout.LayoutParams(-1, Ui.dp(this, 56)))
+    root.addView(Ui.row(this, listOf(render)))
     root.addView(busy); root.addView(status)
     root.addView(Ui.row(this, listOf(play, send)))
     setContentView(Shell.wrap(this, root) { Gallery.last = it; review() })
+    if (s == null) Splash.show(this)
     @Suppress("DEPRECATION")
     window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
   }
@@ -156,7 +160,12 @@ class MainActivity : Activity() {
         Project.fromCode(this, "<p>", "index.html")
         script = File(Project.dir(this), "main.py").apply { writeText(text) }
       }
-      val n = (secs.text.toString().toIntOrNull() ?: 10).coerceIn(1, 300)
+      val source = text.ifBlank {
+        Project.dir(this).walkTopDown()
+          .filter { it.isFile && it.extension in setOf("js", "html", "css", "jsx", "tsx") && it.length() < 500_000 }
+          .joinToString("\n") { it.readText() }
+      }
+      val n = (secs.text.toString().toIntOrNull() ?: Duration.detect(source) ?: Audio.seconds() ?: 10).coerceIn(1, 300)
       render.isEnabled = false; busy.visibility = View.VISIBLE
       window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       val py = script
