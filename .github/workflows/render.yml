@@ -1,33 +1,89 @@
-# renderkode-cloud-v2 (dipasang otomatis oleh APK)
+# renderkode-cloud-v3 (dipasang otomatis oleh APK)
 name: Render video
 on:
   push:
     paths: ['render/*.zip']
 jobs:
-  render:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
+  siapkan:
+    runs-on: ubuntu-24.04
+    outputs:
+      tipe: ${{ steps.baca.outputs.tipe }}
+      bagian: ${{ steps.baca.outputs.bagian }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 2 }
-      - uses: actions/setup-python@v5
+      - id: baca
+        run: |
+          ZIP=$(git diff --name-only --diff-filter=A HEAD~1 HEAD -- 'render/*.zip' | head -1)
+          [ -n "$ZIP" ] || { echo "Tidak ada zip baru"; exit 1; }
+          mkdir kerja && unzip -q "$ZIP" -d kerja
+          TIPE=$(python3 -c "import json;print(json.load(open('kerja/job.json'))['type'])")
+          echo "tipe=$TIPE" >> "$GITHUB_OUTPUT"
+          if [ "$TIPE" = blender ]; then echo "bagian=[$(seq -s, 0 19)]" >> "$GITHUB_OUTPUT"
+          else echo "bagian=[0]" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@v4
+        with: { name: job, path: kerja, retention-days: 1 }
+
+  render:
+    needs: siapkan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      matrix:
+        bagian: ${{ fromJSON(needs.siapkan.outputs.bagian) }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: job, path: kerja }
+
+      # ---------- HTML / Python ----------
+      - if: needs.siapkan.outputs.tipe != 'blender'
+        uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - name: Pasang alat render
+      - name: Render web
+        if: needs.siapkan.outputs.tipe != 'blender'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg g++ fonts-noto-color-emoji
           pip install -q numpy opencv-python-headless scipy pillow playwright
           playwright install --with-deps chromium
-      - name: Render
-        run: |
-          ZIP=$(git diff --name-only --diff-filter=A HEAD~1 HEAD -- 'render/*.zip' | head -1)
-          [ -n "$ZIP" ] || { echo "Tidak ada zip baru"; exit 1; }
-          mkdir -p kerja hasil && unzip -q "$ZIP" -d kerja
           REQ=$(find kerja/work -name requirements.txt | head -1)
           [ -z "$REQ" ] || pip install -q -r "$REQ"
           HASIL="$GITHUB_WORKSPACE/hasil" python kerja/render.py
+      - if: needs.siapkan.outputs.tipe != 'blender'
+        uses: actions/upload-artifact@v4
+        with: { name: hasil-video, path: hasil/video.mp4, if-no-files-found: error, retention-days: 3 }
+
+      # ---------- Blender ----------
+      - if: needs.siapkan.outputs.tipe == 'blender'
+        uses: actions/cache@v4
+        with: { path: ~/blender, key: blender-4.5.0 }
+      - name: Render Blender
+        if: needs.siapkan.outputs.tipe == 'blender'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg xvfb libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libgl1-mesa-dri libxkbcommon0 libsm6 fonts-noto-color-emoji
+          if [ ! -x ~/blender/blender ]; then
+            curl -fL --retry 5 -A "Mozilla/5.0" -o blender.tar.xz https://download.blender.org/release/Blender4.5/blender-4.5.0-linux-x64.tar.xz
+            mkdir -p ~/blender && tar -xf blender.tar.xz -C ~/blender --strip-components=1
+          fi
+          xvfb-run -a ~/blender/blender -b --factory-startup --python-exit-code 1 \
+            --python kerja/blender.py -- kerja ${{ matrix.bagian }} ${{ strategy.job-total }} keluaran
+      - if: needs.siapkan.outputs.tipe == 'blender'
+        uses: actions/upload-artifact@v4
+        with: { name: "bagian-${{ matrix.bagian }}", path: keluaran, if-no-files-found: ignore, retention-days: 1 }
+
+  gabung:
+    needs: [siapkan, render]
+    if: needs.siapkan.outputs.tipe == 'blender'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "bagian-*", path: keluaran, merge-multiple: true }
+      - name: Gabungkan video
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          cd keluaran
+          for f in part_*.mp4; do echo "file '$f'"; done > daftar.txt
+          SUARA=(); [ ! -f audio.wav ] || SUARA=(-i audio.wav -c:a aac -b:a 192k)
+          ffmpeg -loglevel error -f concat -safe 0 -i daftar.txt "${SUARA[@]}" -c:v copy -movflags +faststart video.mp4
       - uses: actions/upload-artifact@v4
-        with:
-          name: hasil-video
-          path: hasil/video.mp4
-          if-no-files-found: error
-          retention-days: 3
+        with: { name: hasil-video, path: keluaran/video.mp4, if-no-files-found: error, retention-days: 3 }
