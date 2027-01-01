@@ -8,26 +8,34 @@ object Diagnosa {
   fun add(s: String) { if (log.size < 40) log.add(s.take(400)) }
 
   private val RULES = listOf(
-    "is not defined|ReferenceError" to ("Ada nama fungsi/variabel yang dipakai tapi tidak ditemukan." to "Pastikan semua file .js ikut di zip dan dimuat berurutan (engine dulu, film.js terakhir). Cek ejaan nama yang disebut di log."),
-    "SyntaxError|Unexpected token" to ("Ada salah ketik di kode." to "Buka baris yang disebut di log: cek kurung, koma, dan tanda kutip."),
-    "ModuleNotFoundError|No module named" to ("Library Python belum tersedia." to "Di mode Cloud tulis nama library di requirements.txt. Mode HP hanya punya numpy dan pillow."),
-    "tidak menghasilkan PNG" to ("main.py selesai tanpa hasil." to "Simpan frame PNG ke folder os.environ['OUT'], atau hasilkan file MP4."),
-    "index.html tidak ada|Zip butuh" to ("Isi zip tidak dikenali." to "Zip harus berisi index.html, main.py, main.cpp, atau film.js."),
-    "Failed to fetch|Gagal memuat|net::|resolve host|timeout|timed out|tidak pernah siap" to ("Halaman tidak siap: internet putus, file hilang, atau kode macet." to "Cek internet, pastikan semua file ada di zip, dan halaman yang memakai window.__wait=1 mengubah document.title jadi READY."),
-    "GitHub menolak|Gagal pasang workflow|Aktifkan Actions" to ("Masalah akses GitHub, bukan di kode animasi." to "Buat token baru dengan izin repo + workflow, sambungkan ulang, dan aktifkan tab Actions di repo renderbox."),
-    "50 MB" to ("File terlalu besar." to "Perkecil gambar/audio atau hapus file yang tidak dipakai sampai zip di bawah 50 MB."),
-    "OutOfMemory|MemoryError|memory|MediaRecorder|start failed|stop failed|prepare failed" to ("HP kehabisan memori atau encoder tidak kuat." to "Tutup aplikasi lain lalu coba lagi, atau pakai mode Cloud (kualitas tetap sama)."),
-    "shader|WebGL|0:\\d+" to ("Shader atau WebGL error." to "Perbaiki baris GLSL yang disebut di log, atau coba mode Cloud."))
+    "resolve host|UnknownHost|Unable to connect|failed to connect|Connection reset|Software caused" to
+      ("HP tidak tersambung ke GitHub" to "Cek internet. Matikan VPN atau DNS pribadi, lalu coba lagi."),
+    "GitHub menolak|Gagal pasang workflow|Aktifkan Actions" to
+      ("GitHub menolak akses" to "Sambungkan ulang dengan token baru (izin repo dan workflow), lalu pastikan tab Actions aktif."),
+    "tekstur tidak ada" to ("Tekstur Blender tidak ikut" to "Di Blender: File > External Data > Pack Resources, simpan, lalu zip lagi."),
+    "tidak punya kamera" to ("Scene tanpa kamera" to "Tambahkan kamera dan jadikan kamera aktif."),
+    "50 MB" to ("File lebih dari 50 MB" to "Kecilkan atau buang aset yang tidak dipakai."),
+    "ModuleNotFoundError|No module named" to ("Library Python tidak ada" to "Mode Cloud: tulis di requirements.txt. Mode HP hanya numpy dan pillow."),
+    "is not defined|ReferenceError" to ("Ada nama yang tidak ditemukan" to "Pastikan semua file ikut di zip dan ejaannya benar."),
+    "SyntaxError|Unexpected token" to ("Ada salah ketik di kode" to "Periksa baris yang disebut di log."),
+    "tidak menghasilkan PNG" to ("Skrip tidak menghasilkan gambar" to "Simpan PNG ke os.environ['OUT']."),
+    "index.html tidak ada|Zip butuh" to ("Isi zip tidak dikenali" to "Perlu index.html, main.py, main.cpp, film.js, atau file Blender."),
+    "OutOfMemory|MemoryError|MediaRecorder|start failed|stop failed|prepare failed" to
+      ("HP tidak kuat" to "Tutup aplikasi lain, atau pakai mode Cloud."),
+    "shader|WebGL" to ("WebGL error" to "Lihat log, atau coba mode Cloud."),
+    "Gagal memuat|net::|tidak pernah siap|timed out" to ("Halaman tidak pernah siap" to "Cek internet dan pastikan halaman mengubah judul jadi READY."))
+
+  var judul = ""
+  var saran = ""
 
   fun buat(pesan: String, mode: String): String {
     val isi = (listOf(pesan) + synchronized(log) { log.toList() }).joinToString("\n")
-    val cocok = RULES.filter { Regex(it.first, RegexOption.IGNORE_CASE).containsMatchIn(isi) }.take(3)
-    catatan = buildString {
-      append("RENDER GAGAL (mode $mode)\n\n")
-      if (cocok.isEmpty()) append("Penyebab belum dikenali.\nPerbaiki: baca log di bawah, atau kirim ke ChatGPT / Claude.\n")
-      cocok.forEachIndexed { i, r -> append("${i + 1}. Penyebab: ${r.second.first}\n   Perbaiki: ${r.second.second}\n") }
-      append("\nLog asli:\n${isi.takeLast(3000)}")
-    }
+    // cukup satu penyebab paling spesifik; pesan utama didahulukan daripada log
+    fun cari(t: String) = RULES.firstOrNull { Regex(it.first, RegexOption.IGNORE_CASE).containsMatchIn(t) }
+    val cocok = cari(pesan) ?: cari(isi)
+    judul = cocok?.second?.first ?: "Render gagal"
+    saran = cocok?.second?.second ?: "Penyebabnya belum dikenali. Buka log atau tanya AI."
+    catatan = "RENDER GAGAL (mode $mode)\n$judul. $saran\n\nLog asli:\n${isi.takeLast(3000)}"
     return catatan
   }
 }

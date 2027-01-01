@@ -23,6 +23,7 @@ object Cloud {
         z.putNextEntry(ZipEntry(name)); input.use { it.copyTo(z) }; z.closeEntry()
       }
       add("render.py", c.assets.open("cloud/render.py"))
+      if (type == "blender") add("blender.py", c.assets.open("cloud/blender.py"))
       add("job.json", JSONObject().put("type", type).put("entry", entry).put("width", out.width)
         .put("height", out.height).put("fps", out.fps).put("seconds", seconds).toString().byteInputStream())
       root.walkTopDown().filter { it.isFile }.forEach {
@@ -138,6 +139,19 @@ object Cloud {
     return JSONObject(c.inputStream.bufferedReader().use { it.readText() })
   }
 
+  /** Ulangi permintaan baca saat koneksi HP putus sebentar; render di GitHub tetap jalan. */
+  private fun <T> retry(alive: () -> Boolean, waiting: () -> Unit, block: () -> T): T {
+    var tries = 0
+    while (true) {
+      try { return block() }
+      catch (e: java.io.IOException) {
+        if (++tries > 60) throw e
+        waiting(); Thread.sleep(10_000)
+        check(alive()) { "Dibatalkan" }
+      }
+    }
+  }
+
   fun render(c: Context, repo: String, token: String, zip: ByteArray, alive: () -> Boolean, progress: (String, Int) -> Unit): File {
     require(zip.size < 50_000_000) { "zip maksimal 50 MB" }
     val api = "https://api.github.com/repos/$repo"
@@ -149,22 +163,26 @@ object Cloud {
       .put("content", Base64.encodeToString(zip, Base64.NO_WRAP)))
     val sha = put.getJSONObject("commit").getString("sha")
     val file = put.getJSONObject("content").getString("sha")
+    var id = 0L
+    var finished = false
+    var percent = 5
+    val offline = { progress("Koneksi putus, menyambung lagi", percent) }
     try {
-      var id = 0L
       val start = System.currentTimeMillis()
-      val deadline = start + 3 * 3_600_000
+      val deadline = start + 8 * 3_600_000
       while (true) {
         check(alive()) { "Dibatalkan" }
-        check(System.currentTimeMillis() < deadline) { "Render lebih dari 3 jam" }
-        val runs = json("$api/actions/workflows/render.yml/runs?head_sha=$sha", token).getJSONArray("workflow_runs")
+        check(System.currentTimeMillis() < deadline) { "Render lebih dari 8 jam" }
+        val runs = retry(alive, offline) { json("$api/actions/workflows/render.yml/runs?head_sha=$sha", token) }
+          .getJSONArray("workflow_runs")
         if (runs.length() == 0) {
           check(System.currentTimeMillis() - start < 300_000) { "Render tidak jalan. Aktifkan Actions di repo (tab Actions)" }
-          progress("Menunggu antrean GitHub", 5)
-        }
-        else {
+          progress("Menunggu antrean GitHub", percent)
+        } else {
           val run = runs.getJSONObject(0)
           id = run.getLong("id")
           if (run.getString("status") == "completed") {
+            finished = true
             if (run.getString("conclusion") != "success") {
               Diagnosa.actionsUrl = "https://github.com/$repo/actions/runs/$id"
               runCatching { errorLog(api, id, token) }
@@ -172,31 +190,46 @@ object Cloud {
             }
             break
           }
-          val jobs = json("$api/actions/runs/$id/jobs", token).getJSONArray("jobs")
-          val steps = if (jobs.length() > 0) jobs.getJSONObject(0).optJSONArray("steps") else null
-          if (steps != null && steps.length() > 0) {
-            val done = (0 until steps.length()).count { steps.getJSONObject(it).getString("status") == "completed" }
-            progress("Merender di GitHub", 10 + done * 80 / steps.length())
+          val jobs = retry(alive, offline) { json("$api/actions/runs/$id/jobs?per_page=100", token) }.getJSONArray("jobs")
+          val parts = (0 until jobs.length()).map { jobs.getJSONObject(it) }.filter { it.getString("name").startsWith("render") }
+          val done = parts.count { it.getString("status") == "completed" }
+          if (parts.size > 1) {
+            percent = 10 + done * 80 / parts.size
+            progress("Merender, $done dari ${parts.size} bagian selesai", percent)
+          } else {
+            val steps = parts.firstOrNull()?.optJSONArray("steps")
+            if (steps != null && steps.length() > 0) {
+              val n = (0 until steps.length()).count { steps.getJSONObject(it).getString("status") == "completed" }
+              percent = 10 + n * 80 / steps.length()
+            }
+            progress("Merender di GitHub", percent)
           }
         }
         Thread.sleep(8000)
       }
       progress("Mengunduh video", 92)
-      val list = json("$api/actions/runs/$id/artifacts", token).getJSONArray("artifacts")
-      check(list.length() > 0) { "Video tidak ditemukan" }
-      val first = open(list.getJSONObject(0).getString("archive_download_url"), token, "GET", null)
-      // tautan unduhan dibuka tanpa token
-      val stream = first.getHeaderField("Location")?.let { open(it, null, "GET", null).inputStream } ?: first.inputStream
-      return extract(c, stream)
+      return retry(alive, offline) {
+        val list = json("$api/actions/runs/$id/artifacts?per_page=100", token).getJSONArray("artifacts")
+        val video = (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.getString("name") == "hasil-video" }
+          ?: error("Video tidak ditemukan")
+        val first = open(video.getString("archive_download_url"), token, "GET", null)
+        // tautan unduhan dibuka tanpa token
+        val stream = first.getHeaderField("Location")?.let { open(it, null, "GET", null).inputStream } ?: first.inputStream
+        extract(c, stream)
+      }
     } finally {
+      // dibatalkan: hentikan juga job di GitHub supaya menit Actions tidak terbuang
+      if (!alive() && id != 0L && !finished) runCatching { open("$api/actions/runs/$id/cancel", token, "POST", JSONObject()).responseCode }
       runCatching { json(path, token, "DELETE", JSONObject().put("message", "Bersihkan [skip ci]").put("sha", file)) }
     }
   }
 
   /** Ambil baris akhir log job yang gagal untuk catatan. */
   private fun errorLog(api: String, run: Long, token: String) {
-    val jobs = json("$api/actions/runs/$run/jobs", token).getJSONArray("jobs")
-    val first = open("$api/actions/jobs/${jobs.getJSONObject(0).getLong("id")}/logs", token, "GET", null)
+    val jobs = json("$api/actions/runs/$run/jobs?per_page=100", token).getJSONArray("jobs")
+    val all = (0 until jobs.length()).map { jobs.getJSONObject(it) }
+    val bad = all.firstOrNull { it.optString("conclusion") == "failure" } ?: all.first()
+    val first = open("$api/actions/jobs/${bad.getLong("id")}/logs", token, "GET", null)
     val stream = first.getHeaderField("Location")?.let { open(it, null, "GET", null).inputStream } ?: first.inputStream
     val lines = stream.bufferedReader().use { it.readLines() }.map { it.substringAfter("Z ") }
     val end = lines.indexOfLast { "##[error]" in it }.let { if (it < 0) lines.size else it + 1 }

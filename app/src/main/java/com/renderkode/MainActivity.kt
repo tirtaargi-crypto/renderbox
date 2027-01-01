@@ -43,7 +43,7 @@ class MainActivity : Activity() {
       text = t; textSize = size; setTextColor(color); typeface = resources.getFont(if (size > 20f) R.font.poppins_bold else R.font.poppins_medium); setPadding(0, 0, 0, pad / 2)
     }
     code = EditText(this).apply {
-      hint = "Tempel HTML, CSS, three.js, Remotion, Python, atau C++"
+      hint = "Tempel HTML, CSS, three.js, Remotion, Python, Blender, atau C++"
       setTextColor(Ui.TEXT); setHintTextColor(Ui.MUTED); textSize = 13f
       typeface = android.graphics.Typeface.MONOSPACE; gravity = Gravity.TOP
       background = Ui.box(this@MainActivity, Ui.SURFACE); setPadding(pad, pad, pad, pad)
@@ -135,9 +135,9 @@ class MainActivity : Activity() {
     if (res != RESULT_OK) return
     if (req == 3 || req == 4) {
       val ms = if (req == 4) Preview.thumbMs else null
-      val dialog = android.app.AlertDialog.Builder(this).setMessage("Mengekspor 0%").setCancelable(false).show()
+      val dialog = Popup.show(this, "Mengekspor video", "0%", cancelable = false)
       Thread {
-        val msg = Gallery.export(this, uri, ms) { p -> runOnUiThread { dialog.setMessage("Mengekspor $p%") } }
+        val msg = Gallery.export(this, uri, ms) { p -> runOnUiThread { dialog.text("$p%") } }
         runOnUiThread { dialog.dismiss(); Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
       }.start()
       return
@@ -179,12 +179,10 @@ class MainActivity : Activity() {
               .setPrimaryClip(android.content.ClipData.newPlainText("kode", l.code))
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(l.url)))
           }
-          val dialog = android.app.AlertDialog.Builder(this).setTitle("Login GitHub")
-            .setMessage("Kode kamu: ${l.code}\n\nKode sudah disalin. Tempel di halaman GitHub, lalu tekan Authorize.")
-            .setCancelable(false)
-            .setPositiveButton("Buka GitHub", null)
-            .setNegativeButton("Batal") { _, _ -> loginJob++; status.text = "Siap" }.show()
-          dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener { open() }
+          val dialog = Popup.show(this, "Kode login: ${l.code}", "Sudah disalin. Tempel di halaman GitHub, lalu tekan Authorize.",
+            cancelable = false, actions = listOf(
+              Popup.Action("Buka GitHub", primary = true, keepOpen = true) { open() },
+              Popup.Action("Batal") { loginJob++; status.text = "Siap" }))
           Thread {
             try {
               val token = Cloud.waitLogin(l) { id == loginJob }
@@ -203,15 +201,15 @@ class MainActivity : Activity() {
       hint = "Tempel token di sini"; isSingleLine = true
       inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
     }
-    android.app.AlertDialog.Builder(this).setTitle("Sambungkan GitHub")
-      .setView(token)
-      .setPositiveButton("Sambungkan") { _, _ -> connect(token.text.toString().trim()) }
-      .setNeutralButton("Buat token") { _, _ ->
+    token.setTextColor(Ui.TEXT); token.setHintTextColor(Ui.MUTED); token.background = Ui.box(this, Ui.SURFACE)
+    token.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10))
+    Popup.show(this, "Sambungkan GitHub", "Dipakai untuk render di mode Cloud.", input = token, actions = listOf(
+      Popup.Action("Sambungkan", primary = true) { connect(token.text.toString().trim()) },
+      Popup.Action("Buat token baru") {
         // halaman token dengan izin sudah tercentang
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/settings/tokens/new?scopes=repo,workflow&description=RenderKode")))
         tokenDialog()
-      }
-      .setNegativeButton("Batal", null).show()
+      }))
   }
 
   private fun connect(token: String) {
@@ -262,34 +260,45 @@ class MainActivity : Activity() {
     }.start()
   }
 
-  private var noteDialog: android.app.AlertDialog? = null
+  private var noteDialog: Popup.Handle? = null
 
   private fun showNote() {
     if (Diagnosa.catatan.isEmpty()) return run { status.text = "Belum ada catatan gagal" }
     noteDialog?.dismiss()
     fun to(pkg: String) = Kirim.send(this, pkg, code.text.toString(), picked, pickedName)
     val url = Diagnosa.actionsUrl
-    val saran = if (url.isEmpty()) "Saran: minta AI memperbaiki kodenya lewat tombol ChatGPT / Claude."
-      else "Buka GitHub Actions dan cek log errornya (ketuk langkah yang bertanda merah). Kalau log tidak bisa dibuka atau kamu bingung memperbaikinya, tekan Tanya AI."
-    val builder = android.app.AlertDialog.Builder(this).setTitle("Render gagal")
-      .setMessage("$saran\n\n${Diagnosa.catatan}")
-      .setNegativeButton("Tutup", null)
-    if (url.isEmpty()) {
-      builder.setPositiveButton("ChatGPT") { _, _ -> to(Kirim.CHATGPT) }
-        .setNeutralButton("Claude") { _, _ -> to(Kirim.CLAUDE) }
-    } else {
-      builder.setPositiveButton("Buka GitHub Actions", null)
-        .setNeutralButton("Tanya AI") { _, _ ->
-          android.app.AlertDialog.Builder(this).setTitle("Tanya AI")
-            .setItems(arrayOf("ChatGPT", "Claude")) { _, i -> to(if (i == 0) Kirim.CHATGPT else Kirim.CLAUDE) }.show()
-        }
+    fun askAi() {
+      Popup.show(this, "Tanya AI", "File dan log ikut dikirim.", actions = listOf(
+        Popup.Action("Claude", primary = true) { to(Kirim.CLAUDE) },
+        Popup.Action("ChatGPT") { to(Kirim.CHATGPT) }))
     }
-    val dialog = builder.show()
-    noteDialog = dialog
-    // popup tetap terbuka supaya Tanya AI masih bisa dipakai sepulang dari browser
-    if (url.isNotEmpty()) dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+    val actions = mutableListOf(Popup.Action("Tanya AI", primary = true, keepOpen = true) { askAi() })
+    if (url.isNotEmpty()) actions.add(Popup.Action("Buka log di GitHub", keepOpen = true) {
       runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-        .onFailure { Toast.makeText(this, "Tidak bisa membuka browser. Pakai Tanya AI.", Toast.LENGTH_LONG).show() }
+        .onFailure { Toast.makeText(this, "Tidak ada browser", Toast.LENGTH_LONG).show() }
+    })
+    actions.add(Popup.Action("Tutup"))
+    noteDialog = Popup.show(this, Diagnosa.judul, Diagnosa.saran, detail = Diagnosa.catatan, actions = actions)
+  }
+
+  /** Siapkan input Blender kalau ada; null berarti bukan pekerjaan Blender. */
+  private fun blender(): File? {
+    val text = code.text.toString()
+    if (text.isNotBlank())
+      return if (Project.isBpy(text)) Project.single(this, "main.py", text.byteInputStream()) else null
+    val uri = picked ?: return null
+    val ext = pickedName.substringAfterLast('.', "").lowercase()
+    fun input() = contentResolver.openInputStream(uri)!!
+    return when (ext) {
+      "blend" -> Project.single(this, "scene.blend", input())
+      "py", "txt" -> input().bufferedReader().use { it.readText() }
+        .takeIf { Project.isBpy(it) }?.let { Project.single(this, "main.py", it.byteInputStream()) }
+      "zip" -> {
+        // zip Blender tidak punya index.html, jadi error "index.html tidak ada" diabaikan
+        input().use { runCatching { Project.fromZip(this, it) } }
+        Project.blenderEntry(this)
+      }
+      else -> null
     }
   }
 
@@ -297,6 +306,14 @@ class MainActivity : Activity() {
     Diagnosa.log.clear(); Diagnosa.catatan = ""; Diagnosa.actionsUrl = ""
     try {
       if (mode.index == 1 && config() == null) return settings()
+      val blend = blender()
+      if (blend != null) {
+        if (mode.index == 0) mode.select(1)  // Blender tidak bisa jalan di HP
+        if (config() == null) return settings()
+        // resolusi, fps, dan durasi mengikuti file Blender
+        cloud("blender", blend.relativeTo(Project.dir(this)).invariantSeparatorsPath, output(), 0)
+        return
+      }
       var text = code.text.toString()
       var script: File? = null
       var url: String? = null

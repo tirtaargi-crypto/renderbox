@@ -12,6 +12,26 @@ object Project {
   private var dirCache: File? = null
   private fun reset(c: Context) = dir(c).apply { deleteRecursively(); mkdirs(); dirCache = this }
 
+  private val BPY = Regex("(?m)^\\s*(import|from)\\s+[^#\\n]*\\bbpy\\b")
+  fun isBpy(code: String) = BPY.containsMatchIn(code)
+
+  /** File Blender di dalam folder kerja: .blend didahulukan, lalu skrip bpy. */
+  fun blenderEntry(c: Context): File? {
+    val files = dir(c).walkTopDown().filter { it.isFile }.toList()
+    // zip web atau build.py tetap dijalankan dengan cara lamanya
+    if (files.any { it.name == "index.html" || (it.name == "build.py" && !isBpy(it.readText())) }) return null
+    return files.filter { it.extension.equals("blend", true) }.minByOrNull { it.path.length }
+      ?: files.filter { it.extension == "py" && it.length() < 2_000_000 && isBpy(it.readText()) }
+        .sortedBy { listOf("main.py", "scene.py").indexOf(it.name).let { i -> if (i < 0) 9 else i } }.firstOrNull()
+  }
+
+  /** Satu file .blend atau skrip bpy. */
+  fun single(c: Context, name: String, input: InputStream): File {
+    val f = File(reset(c), name)
+    input.use { i -> f.outputStream().use { i.copyTo(it) } }
+    return f
+  }
+
   /** Ekstrak zip, kembalikan URL index.html */
   fun fromZip(c: Context, input: InputStream): String {
     val root = reset(c)

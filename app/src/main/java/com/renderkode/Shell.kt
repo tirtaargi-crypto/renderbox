@@ -1,7 +1,6 @@
 package com.renderkode
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.view.Gravity
@@ -107,9 +106,9 @@ object Shell {
         addView(Ui.row(act, listOf(
           Ui.button(act, "Buka") { open(file) },
           Ui.button(act, "Hapus") {
-            AlertDialog.Builder(act).setMessage("Hapus render ini?")
-              .setPositiveButton("Hapus") { _, _ -> file.delete(); fillHistory(act, root, open) }
-              .setNegativeButton("Batal", null).show()
+            Popup.show(act, "Hapus render ini?", "File tidak bisa dikembalikan.", actions = listOf(
+              Popup.Action("Hapus", primary = true) { file.delete(); fillHistory(act, root, open) },
+              Popup.Action("Batal")))
           })))
       })
     }
