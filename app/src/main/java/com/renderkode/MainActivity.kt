@@ -35,6 +35,7 @@ class MainActivity : Activity() {
   override fun onCreate(s: Bundle?) {
     super.onCreate(s)
     window.statusBarColor = Ui.BG; window.navigationBarColor = Ui.BG
+    if (!License.valid(this)) return License.lockScreen(this)
     val pad = Ui.dp(this, 16)
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad)
@@ -303,6 +304,7 @@ class MainActivity : Activity() {
   }
 
   private fun go() {
+    if (!License.valid(this)) return recreate()
     Diagnosa.log.clear(); Diagnosa.catatan = ""; Diagnosa.actionsUrl = ""
     try {
       if (mode.index == 1 && config() == null) return settings()

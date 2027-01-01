@@ -19,6 +19,11 @@ object Ui {
     GradientDrawable().apply { setColor(color); cornerRadius = dp(c, radius).toFloat() }
 
   fun box(c: Context, color: Int): Drawable = shape(c, color, 14)
+  /** Sudut membulat hanya di atas, untuk sheet dan navbar. */
+  fun sheet(c: Context, color: Int): Drawable = GradientDrawable().apply {
+    setColor(color); val r = dp(c, 22).toFloat()
+    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+  }
   fun halftone(c: Context): Drawable = ColorDrawable(BG)
 
   private fun ripple(c: Context, color: Int, radius: Int) =
