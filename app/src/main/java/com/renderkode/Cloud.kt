@@ -15,7 +15,7 @@ import java.util.zip.ZipOutputStream
 /** Render di GitHub Actions: unggah job, pantau, unduh MP4. */
 object Cloud {
   /** Bungkus folder kerja + perender jadi satu zip job. */
-  fun pack(c: Context, type: String, entry: String, out: Output, seconds: Int): ByteArray {
+  fun pack(c: Context, type: String, entry: String, out: Output, seconds: Int, auto: Boolean): ByteArray {
     val root = Project.dir(c)
     val bytes = ByteArrayOutputStream()
     ZipOutputStream(bytes).use { z ->
@@ -25,7 +25,7 @@ object Cloud {
       add("render.py", c.assets.open("cloud/render.py"))
       if (type == "blender") add("blender.py", c.assets.open("cloud/blender.py"))
       add("job.json", JSONObject().put("type", type).put("entry", entry).put("width", out.width)
-        .put("height", out.height).put("fps", out.fps).put("seconds", seconds).toString().byteInputStream())
+        .put("height", out.height).put("fps", out.fps).put("seconds", seconds).put("auto", auto).put("epoch", System.currentTimeMillis()).toString().byteInputStream())
       root.walkTopDown().filter { it.isFile }.forEach {
         add("work/" + it.relativeTo(root).invariantSeparatorsPath, it.inputStream())
       }

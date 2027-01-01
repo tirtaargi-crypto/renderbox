@@ -68,12 +68,14 @@ object Audio {
     vx.selectTrack(vt)
     val vf = vx.getTrackFormat(vt)
     val duration = vf.getLong(MediaFormat.KEY_DURATION)
-    val pcm = decode(src, duration)
+    val pcm = decode(src, duration + 1_000_000)  // dilebihkan supaya ketahuan kalau audio dipotong
     require(pcm.channels <= 2 && pcm.rate <= 48000) { "audio harus mono/stereo, maks 48 kHz" }
     val step = pcm.channels * 2
     val available = pcm.data.size / step
     require(available > 0) { "audio kosong" }
     val total = duration * pcm.rate / 1_000_000
+    // fade out hanya kalau audio dipotong atau diulang, supaya dialog terakhir tidak ikut mengecil
+    val fade = kotlin.math.abs(available - total) > pcm.rate / 2
     val input = ByteBuffer.wrap(pcm.data).order(ByteOrder.LITTLE_ENDIAN)
 
     val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, pcm.rate, pcm.channels).apply {
@@ -97,7 +99,7 @@ object Audio {
           buf.clear(); buf.order(ByteOrder.nativeOrder())
           val n = minOf((buf.capacity() / step).toLong(), total - pos).toInt()
           for (f in 0 until n) {
-            val gain = minOf(1f, (total - pos - f).toFloat() / pcm.rate)
+            val gain = if (fade) minOf(1f, (total - pos - f).toFloat() / pcm.rate) else 1f
             val base = ((pos + f) % available).toInt() * step
             for (ch in 0 until pcm.channels) buf.putShort((input.getShort(base + ch * 2) * gain).toInt().toShort())
           }

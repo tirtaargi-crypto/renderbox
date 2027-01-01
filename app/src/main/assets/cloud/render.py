@@ -1,5 +1,10 @@
-"""Dijalankan di GitHub Actions. Isi job: render.py, job.json, work/, assets/."""
-import json, mimetypes, os, pathlib, runpy, subprocess, sys, time
+"""Dijalankan di GitHub Actions. Isi job: render.py, job.json, work/, assets/.
+
+  python render.py plan    -> daftar bagian untuk matrix workflow
+  python render.py         -> render bagian PART dari PARTS
+  python render.py merge   -> gabungkan HASIL/part_*.mp4 jadi video.mp4
+"""
+import base64, json, math, mimetypes, multiprocessing, os, pathlib, re, runpy, subprocess, sys, time
 from urllib.parse import unquote, urlsplit
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -8,10 +13,14 @@ HASIL = pathlib.Path(os.environ.get("HASIL", ROOT / "hasil")).resolve()
 HASIL.mkdir(parents=True, exist_ok=True)
 VIDEO = HASIL / "video.mp4"
 BASE = "https://appassets.androidplatform.net"
-ENC = ["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+ENC = ["-c:v", "libx264", "-crf", os.environ.get("CRF", "18"), "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+PART, PARTS = int(os.environ.get("PART", 0)), int(os.environ.get("PARTS", 1))
+MAX_PARTS = 20  # batas job bersamaan akun GitHub gratis
 
 # jam virtual: tiap frame dihitung pas, tidak patah walau server lambat
-CLOCK = """(()=>{let now=0,id=0,raf=new Map();const timers=new Map(),first=new WeakMap(),D=Date,epoch=D.now();
+CLOCK = """(()=>{let now=0,id=0,raf=new Map();const timers=new Map(),first=new WeakMap(),D=Date,epoch=__EPOCH__;
+// Math.random berbenih tetap: semua bagian menghasilkan gambar yang sama
+let seed=1234567;Math.random=()=>{seed=seed+0x6D2B79F5|0;let x=Math.imul(seed^seed>>>15,1|seed);x=x+Math.imul(x^x>>>7,61|x)^x;return((x^x>>>14)>>>0)/4294967296};
 performance.now=()=>now;
 window.Date=class extends D{constructor(...a){super(...(a.length?a:[epoch+now]))}static now(){return epoch+now}};
 window.requestAnimationFrame=f=>{raf.set(++id,f);return id};window.cancelAnimationFrame=i=>raf.delete(i);
@@ -74,9 +83,45 @@ def serve(route):
     route.fulfill(path=str(f), content_type=kind, headers={"Access-Control-Allow-Origin": "*"})
 
 
-def web_job():
+def sources():
+    """Semua kode milik project (bukan library) untuk menentukan cara render."""
+    work = ROOT / "work"
+    files = [p for p in work.rglob("*") if p.is_file() and (p.suffix.lower() in (".html", ".htm", ".js", ".mjs", ".jsx", ".tsx", ".ts")
+             or p.name == "comp.txt") and "node_modules" not in p.parts and not p.name.endswith(".min.js") and p.stat().st_size < 2_000_000]
+    return "\n".join(p.read_text(errors="ignore") for p in files)
+
+
+def analyze():
+    """seek   = halaman bisa lompat ke waktu mana pun (paling cepat)
+       replay = animasi HTML/CSS/DOM: dimajukan tanpa screenshot sampai awal bagian (murah)
+       serial = canvas/WebGL/video yang mungkin menyimpan keadaan: satu proses, urut dari awal"""
+    if JOB["type"] != "web":
+        return "serial"
+    code = sources()
+    if re.search(r"window\.__seek\s*=", code) or (re.search(r"window\.renderFrame\s*=", code) and re.search(r"window\.DUR\s*=", code)):
+        return "seek"
+    if re.search(r"getContext\s*\(|<canvas|createElement\(\s*['\"]canvas|WebGL|\bTHREE\b|from\s+['\"]three|\bPIXI\b|\bp5\b|OffscreenCanvas|<video|<animate|\.gif\b", code):
+        return "serial"
+    return "replay"
+
+
+def plan():
+    mode = analyze()
+    if mode == "serial":
+        return [0]
+    seconds = JOB["seconds"]
+    found = re.search(r"\bDUR\s*=\s*([\d.]+)", sources())
+    if JOB.get("auto") and mode == "seek" and found:
+        seconds = float(found.group(1))
+    # seek biasanya halaman berat (WebGL): bagian lebih kecil. replay ringan per frame.
+    per_part = 90 if mode == "seek" else 240
+    return list(range(min(MAX_PARTS, max(1, math.ceil(seconds * JOB["fps"] / per_part)))))
+
+
+def capture(first, last, mode, out_file):
+    """Render frame [first, last) ke out_file. last=None berarti sampai akhir (diukur dari halaman)."""
     from playwright.sync_api import sync_playwright
-    w, h, fps, seconds = JOB["width"], JOB["height"], JOB["fps"], JOB["seconds"]
+    w, h, fps = JOB["width"], JOB["height"], JOB["fps"]
     scale = min(w, h) / 360  # sama dengan layar virtual di HP
     with sync_playwright() as p:
         browser = p.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader",
@@ -84,11 +129,14 @@ def web_job():
         page = browser.new_page(viewport={"width": round(w / scale), "height": round(h / scale)},
                                 device_scale_factor=scale)
         errors = []
-        page.on("pageerror", lambda e: (errors.append(str(e)), print("JS:", e)))
-        page.on("console", lambda m: m.type == "error" and print("console:", m.text))
+        page.on("pageerror", lambda e: (errors.append(str(e)), print("JS:", e, flush=True)))
+        page.on("console", lambda m: m.type == "error" and print("console:", m.text, flush=True))
         page.route(BASE + "/**", serve)
-        page.add_init_script(CLOCK)
-        page.goto(BASE + "/" + JOB["entry"], wait_until="load", timeout=300_000)
+        page.add_init_script(CLOCK.replace("__EPOCH__", str(int(JOB.get("epoch") or 1_700_000_000_000))))
+        entry = JOB["entry"]
+        if mode == "seek":
+            entry += ("&" if "?" in entry else "?") + "render=1"
+        page.goto(BASE + "/" + entry, wait_until="load", timeout=300_000)
         page.evaluate("document.fonts.ready.then(()=>1)")
         slow = 1
         if page.evaluate("window.__wait === 1"):
@@ -98,8 +146,8 @@ def web_job():
                 if title.startswith("ERR:"):
                     sys.exit(title)
                 if title.startswith("READY"):
-                    part = title.partition(":")[2]
-                    slow = int(part) if part.isdigit() else 1
+                    number = title.partition(":")[2]
+                    slow = int(number) if number.isdigit() else 1
                     break
                 if time.time() > limit:
                     sys.exit("Halaman tidak pernah siap. " + " | ".join(errors[-3:]))
@@ -107,20 +155,122 @@ def web_job():
                 page.wait_for_timeout(10)
         else:
             page.evaluate("__anchor()")
+        draw = None
+        if mode == "seek":
+            page.wait_for_function("window.ready !== false", timeout=300_000)
+            draw = page.evaluate("typeof window.__seek==='function' ? '__seek' : "
+                                 "typeof window.renderFrame==='function' && typeof window.DUR==='number' ? 'renderFrame' : null")
+        seconds = JOB["seconds"]
+        if JOB.get("auto") and draw == "renderFrame":
+            seconds = page.evaluate("window.DUR")  # durasi persis milik halaman
+        total = round(seconds * fps)
+        if last is None:
+            first, last = total * PART // PARTS, total * (PART + 1) // PARTS
+        elif last < 0:  # sub-bagian untuk proses paralel: -(index+1), first = jumlah proses
+            index, count = -last - 1, first
+            a, b = total * PART // PARTS, total * (PART + 1) // PARTS
+            first, last = a + (b - a) * index // count, a + (b - a) * (index + 1) // count
+        if first >= last:
+            browser.close()
+            return
+        fit = (f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+               if draw == "renderFrame" else f"scale={w}:{h}")
         enc = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(fps),
-                                "-i", "-", "-vf", f"scale={w}:{h}", *ENC, str(VIDEO)], stdin=subprocess.PIPE)
-        total = seconds * fps
-        for i in range(total):
-            page.evaluate("ms => __step(ms)", 1000 * slow / fps)
-            enc.stdin.write(page.screenshot(type="jpeg", quality=95))
-            if i % fps == 0:
-                print(f"frame {i}/{total}", flush=True)
+                                "-i", "-", "-vf", fit, *ENC, str(out_file)], stdin=subprocess.PIPE)
+        if not draw:
+            for _ in range(first):  # maju tanpa screenshot sampai awal bagian
+                page.evaluate("ms => __step(ms)", 1000 * slow / fps)
+        for i in range(first, last):
+            url = None
+            if draw:
+                url = page.evaluate("""async ([name, t]) => {
+                    for (const a of document.getAnimations()) { a.pause(); a.currentTime = t * 1000; }
+                    const r = await window[name](t);
+                    return typeof r === 'string' && r.startsWith('data:image/') ? r : null }""", [draw, i / fps])
+            else:
+                page.evaluate("ms => __step(ms)", 1000 * slow / fps)
+            enc.stdin.write(base64.b64decode(url.split(",", 1)[1]) if url else page.screenshot(type="jpeg", quality=95))
+            if (i - first) % fps == 0:
+                print(f"frame {i}/{total} (bagian {PART + 1}/{PARTS})", flush=True)
         enc.stdin.close()
         if enc.wait():
             sys.exit("ffmpeg gagal")
         browser.close()
 
 
+def concat(pieces, target, extra=()):
+    listing = target.with_suffix(".txt")
+    listing.write_text("".join(f"file '{p.resolve()}'\n" for p in pieces))
+    ffmpeg("-f", "concat", "-safe", "0", "-i", listing, *extra, "-c:v", "copy", "-movflags", "+faststart", target)
+    listing.unlink()
+
+
+def add_audio(video):
+    """audio.* / music.* / bgm.* di project ikut digabung, sama seperti di app."""
+    found = sorted((p for p in (ROOT / "work").rglob("*") if p.is_file() and p.stem.lower() in ("audio", "music", "bgm")
+                    and p.suffix.lower() in (".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac", ".opus")), key=lambda p: str(p))
+    if not found:
+        return
+    def length(f):
+        return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(f)],
+                                    check=True, capture_output=True, text=True).stdout)
+    seconds = length(video)
+    # fade out hanya kalau audio dipotong atau diulang
+    fade = ["-af", f"afade=t=out:st={max(0, seconds - 1):.3f}:d=1"] if abs(length(found[0]) - seconds) > 0.5 else []
+    mixed = video.with_name("with_audio.mp4")
+    ffmpeg("-i", video, "-stream_loop", "-1", "-i", found[0], "-map", "0:v", "-map", "1:a", "-c:v", "copy", *fade,
+           "-c:a", "aac", "-b:a", "192k", "-t", f"{seconds:.3f}", "-movflags", "+faststart", mixed)
+    mixed.replace(video)
+
+
+def web_job():
+    mode = analyze()
+    workers = 1 if mode == "serial" else max(1, int(os.environ.get("WORKERS") or min(4, os.cpu_count() or 1)))
+    target = VIDEO if PARTS == 1 else HASIL / f"part_{PART:02d}.mp4"
+    print(f"Mode {mode}, {workers} proses, bagian {PART + 1}/{PARTS}", flush=True)
+    if workers == 1:
+        capture(0, None, mode, target)
+    else:
+        ctx = multiprocessing.get_context("spawn")
+        pieces = [HASIL / f"sub_{PART:02d}_{k}.mp4" for k in range(workers)]
+        jobs = [ctx.Process(target=capture, args=(workers, -(k + 1), mode, f)) for k, f in enumerate(pieces)]
+        for j in jobs:
+            j.start()
+        while any(j.is_alive() for j in jobs):
+            if any(j.exitcode not in (None, 0) for j in jobs):
+                for j in jobs:
+                    j.terminate()
+                break
+            time.sleep(1)
+        for j in jobs:
+            j.join()
+        if any(j.exitcode for j in jobs):
+            sys.exit("Render gagal, lihat pesan di atas")
+        made = [f for f in pieces if f.is_file()]
+        if not made:
+            return
+        concat(made, target)
+        for f in made:
+            f.unlink()
+    if PARTS == 1:
+        add_audio(VIDEO)
+
+
+def merge():
+    pieces = sorted(HASIL.glob("part_*.mp4"))
+    if not pieces:
+        sys.exit("Tidak ada bagian video")
+    concat(pieces, VIDEO)
+    add_audio(VIDEO)
+
+
 if __name__ == "__main__":
-    python_job() if JOB["type"] == "python" else web_job()
-    print("Selesai:", VIDEO)
+    command = sys.argv[1] if len(sys.argv) > 1 else "render"
+    if command == "plan":
+        print(json.dumps(plan(), separators=(",", ":")))
+        sys.exit(0)
+    if command == "merge":
+        merge()
+    else:
+        python_job() if JOB["type"] == "python" else web_job()
+    print("Selesai:", VIDEO if VIDEO.is_file() else HASIL)

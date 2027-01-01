@@ -27,8 +27,10 @@ object Extra {
  g.linkProgram(p);g.useProgram(p);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());
  g.bufferData(g.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),g.STATIC_DRAW);g.enableVertexAttribArray(0);g.vertexAttribPointer(0,2,g.FLOAT,false,0,0);
  const u=n=>g.getUniformLocation(p,n);let start;
- function loop(n){start??=n;const t=(n-start)/1000;g.uniform1f(u('iTime'),t);g.uniform1f(u('u_time'),t);
-  g.uniform3f(u('iResolution'),c.width,c.height,1);g.uniform2f(u('u_resolution'),c.width,c.height);g.drawArrays(g.TRIANGLES,0,3);requestAnimationFrame(loop)}
+ const draw=t=>{g.uniform1f(u('iTime'),t);g.uniform1f(u('u_time'),t);
+  g.uniform3f(u('iResolution'),c.width,c.height,1);g.uniform2f(u('u_resolution'),c.width,c.height);g.drawArrays(g.TRIANGLES,0,3)};
+ window.__seek=draw;
+ function loop(n){start??=n;draw((n-start)/1000);requestAnimationFrame(loop)}
  document.title='READY';requestAnimationFrame(loop);
 }catch(e){document.title='ERR:'+String(e.message).slice(0,300)}})();
 </script>"""
@@ -37,7 +39,9 @@ object Extra {
 <style>body{margin:0;background:#0d0d12;color:#e8edf2}pre{margin:0;padding:6vw;height:100vh;box-sizing:border-box;overflow:hidden;white-space:pre-wrap;word-break:break-all;font:3.6vmin/1.5 monospace}</style><pre id="p"></pre>
 <script>window.__wait=1;
 (async()=>{const s=await (await fetch('source.txt')).text(),d=+new URLSearchParams(location.search).get('d')||10;let start;
- function loop(n){start??=n;p.textContent=s.slice(0,Math.ceil(s.length*Math.min(1,(n-start)/(d*800))))+'▌';p.scrollTop=p.scrollHeight;requestAnimationFrame(loop)}
+ const draw=ms=>{p.textContent=s.slice(0,Math.ceil(s.length*Math.min(1,ms/(d*800))))+'▌';p.scrollTop=p.scrollHeight};
+ window.__seek=t=>draw(t*1000);
+ function loop(n){start??=n;draw(n-start);requestAnimationFrame(loop)}
  document.title='READY';requestAnimationFrame(loop)})();
 </script>"""
 }

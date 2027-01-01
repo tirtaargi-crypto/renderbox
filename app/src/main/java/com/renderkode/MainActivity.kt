@@ -241,10 +241,11 @@ class MainActivity : Activity() {
     pythonRunning = true
     render.isEnabled = false; busy.visibility = View.VISIBLE
     status.text = "Menyiapkan file..."
+    val auto = secs.text.toString().toIntOrNull() == null  // durasi boleh mengikuti halaman
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     Thread {
       try {
-        val bytes = Cloud.pack(this, type, entry, out, seconds)
+        val bytes = Cloud.pack(this, type, entry, out, seconds, auto)
         val video = Cloud.render(this, repo, token, bytes, { id == job }) { label, p ->
           runOnUiThread { if (id == job) { busy.isIndeterminate = false; busy.progress = p; status.text = "$label $p%" } }
         }

@@ -8,7 +8,7 @@ object Duration {
   private fun clamp(v: Double) = ceil(v - 0.001).toInt().coerceIn(1, 300)
 
   fun detect(code: String): Int? {
-    num("(?:data-duration=[\"']|name=[\"']duration[\"']\\s+content=[\"']|\\b(?:DURATION|DURASI)\\s*=\\s*)([\\d.]+)", code)
+    num("(?:data-duration=[\"']|name=[\"']duration[\"']\\s+content=[\"']|\\b(?:DURATION|DURASI|DUR)\\s*=\\s*)([\\d.]+)", code)
       ?.let { return clamp(it) }
     num("durationInFrames\\s*[:=]\\s*\\{?\\s*(\\d+)", code)?.let { return clamp(it / (num("\\bfps\\s*[:=]\\s*\\{?\\s*(\\d+)", code) ?: 30.0)) }
     val shots = Regex("\\bdur\\s*:\\s*([\\d.]+)").findAll(code).mapNotNull { it.groupValues[1].toDoubleOrNull() }.toList()
