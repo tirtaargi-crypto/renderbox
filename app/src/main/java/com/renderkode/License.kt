@@ -7,6 +7,9 @@ import android.provider.Settings
 import android.util.Base64
 import android.view.Gravity
 import android.widget.*
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.Signature
@@ -18,6 +21,8 @@ import java.util.TimeZone
 
 /** Key berlaku per HP. APK hanya menyimpan kunci publik, jadi tidak bisa dipakai membuat key. */
 object License {
+  private const val FREE_URL = "https://renderkode-key.renderkode-a22c58.workers.dev/gratis"
+  private const val TIKTOK = "dnreywn_"
   private const val PUBLIC_KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEJLlqlfMJUWZkREzOITWcJ+07HxTrYV6KU8txX213Y/oDjqdqMeQvBXziyd+BNl+QdJ+i7XuSADLk6QxgLXS8RA=="
 
   fun deviceId(c: Context): String {
@@ -42,11 +47,25 @@ object License {
 
   fun valid(c: Context): Boolean {
     val now = System.currentTimeMillis()
-    // jam HP dimundurkan lebih dari 2 hari: kunci lagi
-    if (now + 172_800_000L < prefs(c).getLong("seen", 0L)) return false
+    // jam HP dimundurkan lebih dari 10 menit: kunci lagi
+    if (now + 600_000L < prefs(c).getLong("seen", 0L)) return false
     val ok = verify(c, prefs(c).getString("key", "").orEmpty())
     if (ok) prefs(c).edit().putLong("seen", maxOf(now, prefs(c).getLong("seen", 0L))).apply()
     return ok
+  }
+
+  /** (true, key) kalau berhasil, (false, alasan) kalau ditolak server. */
+  private fun claim(id: String): Pair<Boolean, String> {
+    val c = URL(FREE_URL).openConnection() as HttpURLConnection
+    try {
+      c.requestMethod = "POST"; c.doOutput = true
+      c.connectTimeout = 15_000; c.readTimeout = 15_000
+      c.setRequestProperty("Content-Type", "application/json")
+      c.outputStream.use { it.write(JSONObject().put("id", id).toString().toByteArray()) }
+      val ok = c.responseCode == 200
+      val body = JSONObject((if (ok) c.inputStream else c.errorStream).bufferedReader().use { it.readText() })
+      return ok to body.getString(if (ok) "key" else "error")
+    } finally { c.disconnect() }
   }
 
   fun lockScreen(a: Activity) {
@@ -77,20 +96,88 @@ object License {
     put(Ui.button(a, "Aktifkan", Ui.ACCENT) {
       val key = input.text.toString().trim()
       if (verify(a, key)) {
-        prefs(a).edit().putString("key", key).putLong("seen", System.currentTimeMillis()).apply()
+        val now = System.currentTimeMillis()
+        prefs(a).edit().putString("key", key).putLong("seen", maxOf(now, prefs(a).getLong("seen", 0L))).apply()
         a.recreate()
       } else Toast.makeText(a, "Key salah, kedaluwarsa, atau untuk HP lain", Toast.LENGTH_LONG).show()
     }, 16, d(52))
-    fun buy(paket: String) {
-      copyId()
-      val url = Shell.TELEGRAM + "?text=" + Uri.encode("Beli key RenderKode $paket. ID: $id")
-      runCatching { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-        .onFailure { Toast.makeText(a, "Telegram: @SyrDanz", Toast.LENGTH_LONG).show() }
+    fun open(url: String) = runCatching { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isSuccess
+    fun copy(pesan: String) =
+      a.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("pesan", pesan))
+    fun toast(t: String) = Toast.makeText(a, t, Toast.LENGTH_LONG).show()
+    fun tiktok(pesan: String) {
+      copy(pesan)
+      toast("Pesan disalin. Di TikTok, tekan Pesan lalu tempel.")
+      if (!open("https://www.tiktok.com/@$TIKTOK")) toast("TikTok: @$TIKTOK. Pesan sudah disalin.")
     }
+    fun send(pesan: String) {
+      copy(pesan)
+      // Telegram belum terpasang: pindah ke TikTok
+      if (open("tg://resolve?domain=SyrDanz&text=${Uri.encode(pesan)}")) toast("Kalau chat kosong, tempel saja.")
+      else tiktok(pesan)
+    }
+    fun order(paket: String) = "Halo kak, saya mau beli key RenderKode.\nPaket: $paket\nID perangkat: $id"
+    var paketDipilih = "belum dipilih"
     put(label("Beli key di owner", 18f, Ui.TEXT), 28)
     listOf("1 hari" to "2k", "10 hari" to "5k", "30 hari" to "10k", "Permanen" to "20k").forEach { (lama, harga) ->
-      put(Ui.button(a, "$lama  •  $harga") { buy("$lama ($harga)") }, 8, d(46))
+      put(Ui.button(a, "$lama  •  $harga") { paketDipilih = "$lama, harga $harga"; send(order(paketDipilih)) }, 8, d(46))
     }
+    // logo diambil dari aplikasi TikTok yang terpasang di HP
+    fun withLogo(button: Button) = button.apply {
+      val icon = listOf("com.ss.android.ugc.trill", "com.zhiliaoapp.musically")
+        .firstNotNullOfOrNull { runCatching { a.packageManager.getApplicationIcon(it) }.getOrNull() }
+      if (icon != null) {
+        icon.setBounds(0, 0, d(24), d(24))
+        setCompoundDrawables(icon, null, null, null); setPadding(d(14), 0, d(14), 0)
+      }
+    }
+    var asking = false
+    // server mencatat ID perangkat, jadi hapus data atau install ulang tidak memberi key baru
+    fun showFree() {
+      if (asking) return
+      asking = true
+      toast("Mengambil key...")
+      Thread {
+        val result = runCatching { claim(id) }
+        a.runOnUiThread {
+          asking = false
+          if (a.isFinishing) return@runOnUiThread
+          result.onSuccess { (ok, value) ->
+            if (!ok) Popup.show(a, "Key gratis tidak tersedia", value, actions = listOf(Popup.Action("Tutup")))
+            else Popup.show(a, "Key gratis kamu", "$value\n\nBerlaku 24 jam sejak diambil. Hanya 1 kali.", actions = listOf(
+              Popup.Action("Salin key", primary = true) {
+                copy(value)
+                input.setText(value)
+                toast("Key disalin dan sudah ditempel. Tekan Aktifkan.")
+              }))
+          }.onFailure { toast("Gagal menghubungi server. Cek internet lalu coba lagi.") }
+        }
+      }.start()
+    }
+    // subunlock: key muncul sendiri setelah pengguna kembali dari TikTok
+    root.viewTreeObserver.addOnWindowFocusChangeListener { focus ->
+      val since = prefs(a).getLong("followAt", 0L)
+      if (focus && since != 0L && System.currentTimeMillis() - since >= 5_000L) {
+        prefs(a).edit().remove("followAt").putBoolean("followed", true).apply()
+        showFree()
+      }
+    }
+    put(label("Key gratis 1 hari", 18f, Ui.TEXT), 24)
+    put(label("1x per HP. Follow TikTok @$TIKTOK, lalu kembali ke sini.", 13f, Ui.MUTED), 2)
+    put(withLogo(Ui.button(a, "Follow @$TIKTOK & ambil key") {
+      if (prefs(a).getBoolean("followed", false)) showFree()
+      else {
+        prefs(a).edit().putLong("followAt", System.currentTimeMillis()).apply()
+        if (!open("https://www.tiktok.com/@$TIKTOK")) {
+          prefs(a).edit().remove("followAt").apply()
+          toast("Tidak bisa membuka TikTok")
+        }
+      }
+    }), 8, d(46))
+    put(label("Telegram tidak bisa?", 13f, Ui.MUTED), 20)
+    put(withLogo(Ui.button(a, "Chat lewat TikTok") {
+      tiktok(order(paketDipilih))
+    }), 6, d(46))
     a.setContentView(ScrollView(a).apply {
       isFillViewport = true; fitsSystemWindows = true; background = Ui.halftone(a); addView(root)
     })

@@ -3,6 +3,8 @@
   <queries>
     <package android:name="com.openai.chatgpt"/>
     <package android:name="com.anthropic.claude"/>
+    <package android:name="com.ss.android.ugc.trill"/>
+    <package android:name="com.zhiliaoapp.musically"/>
   </queries>
   <application android:allowBackup="false" android:largeHeap="true" android:icon="@mipmap/ic_launcher" android:label="RenderKode" android:theme="@style/AppTheme">
     <activity android:name=".MainActivity" android:exported="true"

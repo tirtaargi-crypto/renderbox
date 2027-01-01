@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
   namespace = "com.renderkode"
   compileSdk = 35
-  defaultConfig { applicationId = "com.renderkode"; minSdk = 29; targetSdk = 35; versionCode = 23; versionName = "23.0"; ndk { abiFilters += "arm64-v8a" } }
+  defaultConfig { applicationId = "com.renderkode"; minSdk = 29; targetSdk = 35; versionCode = 28; versionName = "28.0"; ndk { abiFilters += "arm64-v8a" } }
   signingConfigs { getByName("debug") {
     storeFile = file("renderkode.p12"); storeType = "pkcs12"
     storePassword = "renderkode"; keyAlias = "renderkode"; keyPassword = "renderkode"
