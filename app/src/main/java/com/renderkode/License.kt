@@ -77,22 +77,21 @@ object License {
     }
     val input = EditText(a).apply {
       hint = "Tempel key di sini"; setTextColor(Ui.TEXT); setHintTextColor(Ui.MUTED); textSize = 13f
-      background = Ui.box(a, Ui.SURFACE); setPadding(d(14), d(12), d(14), d(12)); maxLines = 4
+      background = Ui.box(a, Ui.SURFACE); setPadding(d(14), d(12), d(14), d(12)); maxLines = 2
     }
     fun copyId() {
       a.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("ID", id))
       Toast.makeText(a, "ID disalin", Toast.LENGTH_SHORT).show()
     }
     val root = LinearLayout(a).apply {
-      orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(d(24), d(24), d(24), d(24))
+      orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(d(20), d(12), d(20), d(12))
     }
     fun put(v: android.view.View, top: Int, height: Int = -2) =
       root.addView(v, LinearLayout.LayoutParams(-1, height).apply { topMargin = d(top) })
     put(label("RenderKode", 26f, Ui.TEXT), 0)
     put(label("Masukkan key untuk memakai aplikasi", 14f, Ui.MUTED), 4)
-    put(label("ID perangkat: $id", 16f, Ui.ACCENT).apply { setOnClickListener { copyId() } }, 24)
-    put(Ui.button(a, "Salin ID") { copyId() }, 8, d(40))
-    put(input, 16)
+    put(label("ID perangkat: $id\nKetuk untuk salin", 14f, Ui.ACCENT).apply { setOnClickListener { copyId() } }, 12)
+    put(input, 12)
     put(Ui.button(a, "Aktifkan", Ui.ACCENT) {
       val key = input.text.toString().trim()
       if (verify(a, key)) {
@@ -100,7 +99,7 @@ object License {
         prefs(a).edit().putString("key", key).putLong("seen", maxOf(now, prefs(a).getLong("seen", 0L))).apply()
         a.recreate()
       } else Toast.makeText(a, "Key salah, kedaluwarsa, atau untuk HP lain", Toast.LENGTH_LONG).show()
-    }, 16, d(52))
+    }, 10, d(48))
     fun open(url: String) = runCatching { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isSuccess
     fun copy(pesan: String) =
       a.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("pesan", pesan))
@@ -117,11 +116,14 @@ object License {
       else tiktok(pesan)
     }
     fun order(paket: String) = "Halo kak, saya mau beli key RenderKode.\nPaket: $paket\nID perangkat: $id"
-    var paketDipilih = "belum dipilih"
-    put(label("Beli key di owner", 18f, Ui.TEXT), 28)
-    listOf("1 hari" to "2k", "10 hari" to "5k", "30 hari" to "10k", "Permanen" to "20k").forEach { (lama, harga) ->
-      put(Ui.button(a, "$lama  •  $harga") { paketDipilih = "$lama, harga $harga"; send(order(paketDipilih)) }, 8, d(46))
-    }
+    val daftarPaket = listOf("1 hari" to "2k", "10 hari" to "5k", "30 hari" to "10k", "Permanen" to "20k")
+    put(label("Beli key di owner", 18f, Ui.TEXT), 14)
+    put(Ui.button(a, "Pilih key (mulai 2k)", Ui.ACCENT) {
+      Popup.show(a, "Pilih paket", "Setelah dipilih, chat ke owner terbuka.",
+        actions = daftarPaket.map { (lama, harga) ->
+          Popup.Action("$lama  •  $harga") { send(order("$lama, harga $harga")) }
+        })
+    }, 6, d(48))
     // logo diambil dari aplikasi TikTok yang terpasang di HP
     fun withLogo(button: Button) = button.apply {
       val icon = listOf("com.ss.android.ugc.trill", "com.zhiliaoapp.musically")
@@ -131,6 +133,13 @@ object License {
         setCompoundDrawables(icon, null, null, null); setPadding(d(14), 0, d(14), 0)
       }
     }
+    put(label("Telegram tidak bisa?", 13f, Ui.MUTED), 8)
+    put(withLogo(Ui.button(a, "Chat lewat TikTok") {
+      Popup.show(a, "Pilih paket", "Setelah dipilih, pesan disalin dan TikTok terbuka.",
+        actions = daftarPaket.map { (lama, harga) ->
+          Popup.Action("$lama  •  $harga") { tiktok(order("$lama, harga $harga")) }
+        })
+    }), 6, d(46))
     var asking = false
     // server mencatat ID perangkat, jadi hapus data atau install ulang tidak memberi key baru
     fun showFree() {
@@ -162,8 +171,7 @@ object License {
         showFree()
       }
     }
-    put(label("Key gratis 1 hari", 18f, Ui.TEXT), 24)
-    put(label("1x per HP. Follow TikTok @$TIKTOK, lalu kembali ke sini.", 13f, Ui.MUTED), 2)
+    put(label("Key gratis 1 hari, 1x per HP.\nFollow lalu kembali ke sini.", 13f, Ui.MUTED), 16)
     put(withLogo(Ui.button(a, "Follow @$TIKTOK & ambil key") {
       if (prefs(a).getBoolean("followed", false)) showFree()
       else {
@@ -173,10 +181,6 @@ object License {
           toast("Tidak bisa membuka TikTok")
         }
       }
-    }), 8, d(46))
-    put(label("Telegram tidak bisa?", 13f, Ui.MUTED), 20)
-    put(withLogo(Ui.button(a, "Chat lewat TikTok") {
-      tiktok(order(paketDipilih))
     }), 6, d(46))
     a.setContentView(ScrollView(a).apply {
       isFillViewport = true; fitsSystemWindows = true; background = Ui.halftone(a); addView(root)
