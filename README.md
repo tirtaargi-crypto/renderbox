@@ -7,6 +7,13 @@ Build: tab Actions, workflow "Build APK".
 2. Tempel, tekan **Sambungkan**.
 3. Pilih file, tekan **Render video**.
 
+### Mode HP
+- Dirender frame demi frame lewat GPU HP dengan jam virtual yang sama dengan Cloud, jadi tidak ada frame yang hilang.
+- Kalau perkiraannya lebih dari 8 menit, app menyarankan Cloud.
+- Tidak bisa di HP: Blender, dan skrip Python yang butuh build.py, OpenCV, SciPy, ffmpeg, atau Playwright.
+- Video/GIF di dalam halaman tidak ikut bergerak (sama seperti Cloud).
+- Butuh Android System WebView yang masih diperbarui.
+
 ### Kecepatan mode Cloud
 - Halaman dengan `window.renderFrame(t)` + `window.DUR` (atau `window.__seek(t)`) dibagi sampai 20 mesin. Gambar harus ditentukan oleh `t` saja (tidak bergantung frame sebelumnya).
 - Animasi HTML/CSS/DOM yang panjang juga dibagi. Canvas/WebGL lain dan Python tetap satu mesin, karena bisa bergantung pada frame sebelumnya.

@@ -20,7 +20,8 @@ object Diagnosa {
     "SyntaxError|Unexpected token" to ("Ada salah ketik di kode" to "Periksa baris yang disebut di log."),
     "tidak menghasilkan PNG" to ("Skrip tidak menghasilkan gambar" to "Simpan PNG ke os.environ['OUT']."),
     "index.html tidak ada|Zip butuh" to ("Isi zip tidak dikenali" to "Perlu index.html, main.py, main.cpp, film.js, atau file Blender."),
-    "OutOfMemory|MemoryError|MediaRecorder|start failed|stop failed|prepare failed" to
+    "WebView terlalu lama" to ("WebView perlu diperbarui" to "Perbarui Android System WebView di Play Store, atau pakai mode Cloud."),
+    "OutOfMemory|MemoryError|HP tidak kuat|Encoder HP|CodecException" to
       ("HP tidak kuat" to "Tutup aplikasi lain, atau pakai mode Cloud."),
     "shader|WebGL" to ("WebGL error" to "Lihat log, atau coba mode Cloud."),
     "Gagal memuat|net::|tidak pernah siap|timed out" to ("Halaman tidak pernah siap" to "Cek internet dan pastikan halaman mengubah judul jadi READY."))

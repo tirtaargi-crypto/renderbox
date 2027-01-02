@@ -13,30 +13,11 @@ HASIL = pathlib.Path(os.environ.get("HASIL", ROOT / "hasil")).resolve()
 HASIL.mkdir(parents=True, exist_ok=True)
 VIDEO = HASIL / "video.mp4"
 BASE = "https://appassets.androidplatform.net"
-ENC = ["-c:v", "libx264", "-crf", os.environ.get("CRF", "18"), "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", os.environ.get("CRF", "18"), "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
 PART, PARTS = int(os.environ.get("PART", 0)), int(os.environ.get("PARTS", 1))
 MAX_PARTS = 20  # batas job bersamaan akun GitHub gratis
 
-# jam virtual: tiap frame dihitung pas, tidak patah walau server lambat
-CLOCK = """(()=>{let now=0,id=0,raf=new Map();const timers=new Map(),first=new WeakMap(),D=Date,epoch=__EPOCH__;
-// Math.random berbenih tetap: semua bagian menghasilkan gambar yang sama
-let seed=1234567;Math.random=()=>{seed=seed+0x6D2B79F5|0;let x=Math.imul(seed^seed>>>15,1|seed);x=x+Math.imul(x^x>>>7,61|x)^x;return((x^x>>>14)>>>0)/4294967296};
-performance.now=()=>now;
-window.Date=class extends D{constructor(...a){super(...(a.length?a:[epoch+now]))}static now(){return epoch+now}};
-window.requestAnimationFrame=f=>{raf.set(++id,f);return id};window.cancelAnimationFrame=i=>raf.delete(i);
-const add=(f,ms,a,every)=>{if(typeof f!=='function')return 0;timers.set(++id,{f,a,at:now+Math.max(+ms||0,1),every:every?Math.max(+ms||0,1):0});return id};
-window.setTimeout=(f,ms,...a)=>add(f,ms,a,false);window.setInterval=(f,ms,...a)=>add(f,ms,a,true);
-window.clearTimeout=window.clearInterval=i=>timers.delete(i);
-const call=(f,a)=>{try{f(...a)}catch(e){console.error(e)}};
-window.__step=ms=>{const end=now+ms;while(now<end-1e-6){const next=Math.min(end,now+1000/60);
- for(let guard=0;guard<1000;guard++){let k=null,t=null;for(const [i,x] of timers)if(x.at<=next&&(!t||x.at<t.at)){k=i;t=x}
-  if(!t)break;now=Math.max(now,t.at);if(t.every)t.at+=t.every;else timers.delete(k);call(t.f,t.a)}
- now=next;const q=raf;raf=new Map();for(const f of q.values())call(f,[now])}
- for(const a of document.getAnimations()){if(!first.has(a))first.set(a,now-ms);a.pause();a.currentTime=now-first.get(a)}};
-window.__anchor=()=>{for(const a of document.getAnimations()){first.set(a,now);a.pause();a.currentTime=0}};
-const hold=()=>{const s=document.createElement('style');s.textContent='*,*::before,*::after{animation-play-state:paused!important}';document.documentElement.appendChild(s)};
-if(document.documentElement)hold();else new MutationObserver((_,o)=>{if(document.documentElement){o.disconnect();hold()}}).observe(document,{childList:true});
-})()"""
+CLOCK = (ROOT / "clock.js").read_text()  # jam virtual, sama dengan mode HP
 
 
 def ffmpeg(*args):
@@ -100,12 +81,30 @@ def analyze():
     code = sources()
     if re.search(r"window\.__seek\s*=", code) or (re.search(r"window\.renderFrame\s*=", code) and re.search(r"window\.DUR\s*=", code)):
         return "seek"
-    if re.search(r"getContext\s*\(|<canvas|createElement\(\s*['\"]canvas|WebGL|\bTHREE\b|from\s+['\"]three|\bPIXI\b|\bp5\b|OffscreenCanvas|<video|<animate|\.gif\b", code):
+    if re.search(r"<video|createElement\(\s*['\"]video|<animate|\.gif\b|OffscreenCanvas|new\s+(Shared)?Worker|getRandomValues|randomUUID", code):
         return "serial"
     return "replay"
 
 
+def media():
+    f = ROOT / "work" / "media.json"
+    info = json.loads(f.read_text()) if f.is_file() else None
+    return info if info and info["kind"] != "image" else None
+
+
+def media_job(info):
+    """Video/GIF langsung lewat ffmpeg: jauh lebih cepat daripada direkam lewat browser."""
+    w, h = JOB["width"], JOB["height"]
+    fit = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={JOB['fps']}"
+    loop = [] if JOB.get("auto") else ["-stream_loop", "-1"]
+    cut = [] if JOB.get("auto") else ["-t", JOB["seconds"]]
+    ffmpeg(*loop, "-i", ROOT / "work" / info["file"], "-an", "-vf", fit, *cut, *ENC, VIDEO)
+    add_audio(VIDEO)
+
+
 def plan():
+    if media():
+        return [0]
     mode = analyze()
     if mode == "serial":
         return [0]
@@ -114,7 +113,7 @@ def plan():
     if JOB.get("auto") and mode == "seek" and found:
         seconds = float(found.group(1))
     # seek biasanya halaman berat (WebGL): bagian lebih kecil. replay ringan per frame.
-    per_part = 90 if mode == "seek" else 240
+    per_part = 45 if mode == "seek" else 120
     return list(range(min(MAX_PARTS, max(1, math.ceil(seconds * JOB["fps"] / per_part)))))
 
 
@@ -178,8 +177,9 @@ def capture(first, last, mode, out_file):
         enc = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(fps),
                                 "-i", "-", "-vf", fit, *ENC, str(out_file)], stdin=subprocess.PIPE)
         if not draw:
-            for _ in range(first):  # maju tanpa screenshot sampai awal bagian
-                page.evaluate("ms => __step(ms)", 1000 * slow / fps)
+            # maju tanpa screenshot sampai awal bagian, sekali panggil supaya cepat
+            page.evaluate("async ([n, ms]) => { for (let i = 0; i < n; i++) { __step(ms); await 0 } }",
+                          [first, 1000 * slow / fps])
         for i in range(first, last):
             url = None
             if draw:
@@ -224,6 +224,8 @@ def add_audio(video):
 
 
 def web_job():
+    if media():
+        return media_job(media())
     mode = analyze()
     workers = 1 if mode == "serial" else max(1, int(os.environ.get("WORKERS") or min(4, os.cpu_count() or 1)))
     target = VIDEO if PARTS == 1 else HASIL / f"part_{PART:02d}.mp4"
@@ -233,18 +235,18 @@ def web_job():
     else:
         ctx = multiprocessing.get_context("spawn")
         pieces = [HASIL / f"sub_{PART:02d}_{k}.mp4" for k in range(workers)]
-        jobs = [ctx.Process(target=capture, args=(workers, -(k + 1), mode, f)) for k, f in enumerate(pieces)]
-        for j in jobs:
-            j.start()
-        while any(j.is_alive() for j in jobs):
-            if any(j.exitcode not in (None, 0) for j in jobs):
-                for j in jobs:
-                    j.terminate()
+        pending = list(enumerate(pieces))
+        for attempt in range(3):  # hanya potongan yang gagal yang diulang
+            jobs = [(k, f, ctx.Process(target=capture, args=(workers, -(k + 1), mode, f))) for k, f in pending]
+            for _, _, j in jobs:
+                j.start()
+            for _, _, j in jobs:
+                j.join()
+            pending = [(k, f) for k, f, j in jobs if j.exitcode]
+            if not pending:
                 break
-            time.sleep(1)
-        for j in jobs:
-            j.join()
-        if any(j.exitcode for j in jobs):
+            print(f"Mengulang {len(pending)} potongan (percobaan {attempt + 2})", flush=True)
+        if pending:
             sys.exit("Render gagal, lihat pesan di atas")
         made = [f for f in pieces if f.is_file()]
         if not made:

@@ -23,6 +23,7 @@ object Cloud {
         z.putNextEntry(ZipEntry(name)); input.use { it.copyTo(z) }; z.closeEntry()
       }
       add("render.py", c.assets.open("cloud/render.py"))
+      add("clock.js", c.assets.open("cloud/clock.js"))
       if (type == "blender") add("blender.py", c.assets.open("cloud/blender.py"))
       add("job.json", JSONObject().put("type", type).put("entry", entry).put("width", out.width)
         .put("height", out.height).put("fps", out.fps).put("seconds", seconds).put("auto", auto).put("epoch", System.currentTimeMillis()).toString().byteInputStream())
@@ -166,6 +167,7 @@ object Cloud {
     var id = 0L
     var finished = false
     var percent = 5
+    var reruns = 0
     val offline = { progress("Koneksi putus, menyambung lagi", percent) }
     try {
       val start = System.currentTimeMillis()
@@ -182,6 +184,13 @@ object Cloud {
           val run = runs.getJSONObject(0)
           id = run.getLong("id")
           if (run.getString("status") == "completed") {
+            if (run.getString("conclusion") in listOf("failure", "timed_out") && reruns < 2 &&
+              open("$api/actions/runs/$id/rerun-failed-jobs", token, "POST", JSONObject()).responseCode == 201) {
+              reruns++
+              progress("Mengulang bagian yang gagal ($reruns)", percent)
+              Thread.sleep(20_000)
+              continue
+            }
             finished = true
             if (run.getString("conclusion") != "success") {
               Diagnosa.actionsUrl = "https://github.com/$repo/actions/runs/$id"

@@ -1,4 +1,4 @@
-# renderkode-cloud-v4 (dipasang otomatis oleh APK)
+# renderkode-cloud-v6 (dipasang otomatis oleh APK)
 name: Render video
 on:
   push:
@@ -32,6 +32,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
+      fail-fast: false
       matrix:
         bagian: ${{ fromJSON(needs.siapkan.outputs.bagian) }}
     steps:
@@ -56,25 +57,28 @@ jobs:
           PART: ${{ matrix.bagian }}
           PARTS: ${{ needs.siapkan.outputs.jumlah }}
         run: |
+          ulang() { for i in 1 2 3; do "$@" && return 0; echo "Ulang ($i): $*"; sleep 10; done; return 1; }
+          ulang sudo apt-get update -qq
           # halaman web cukup Playwright; paket berat hanya untuk project Python
           if [ "$TIPE" = python ]; then
-            pip install -q numpy opencv-python-headless scipy pillow playwright==1.63.0
-            playwright install --with-deps chromium
-            sudo apt-get install -y -qq ffmpeg g++ fonts-noto-color-emoji
+            ulang pip install -q numpy opencv-python-headless scipy pillow playwright==1.63.0
+            ulang playwright install --with-deps chromium
+            ulang sudo apt-get install -y -qq ffmpeg g++ fonts-noto-color-emoji
           else
-            pip install -q playwright==1.63.0
-            playwright install --with-deps --only-shell chromium
-            sudo apt-get install -y -qq ffmpeg fonts-noto-color-emoji
+            ulang pip install -q playwright==1.63.0
+            ulang playwright install --with-deps --only-shell chromium
+            ulang sudo apt-get install -y -qq ffmpeg fonts-noto-color-emoji
           fi
           REQ=$(find kerja/work -name requirements.txt | head -1)
-          [ -z "$REQ" ] || pip install -q -r "$REQ"
-          HASIL="$GITHUB_WORKSPACE/hasil" python kerja/render.py
+          [ -z "$REQ" ] || ulang pip install -q -r "$REQ"
+          export HASIL="$GITHUB_WORKSPACE/hasil"
+          ulang python kerja/render.py
       - if: needs.siapkan.outputs.tipe != 'blender' && needs.siapkan.outputs.jumlah == '1'
         uses: actions/upload-artifact@v4
         with: { name: hasil-video, path: hasil/video.mp4, if-no-files-found: error, retention-days: 3 }
       - if: needs.siapkan.outputs.tipe != 'blender' && needs.siapkan.outputs.jumlah != '1'
         uses: actions/upload-artifact@v4
-        with: { name: "bagian-${{ matrix.bagian }}", path: "hasil/part_*.mp4", if-no-files-found: ignore, compression-level: 0, retention-days: 1 }
+        with: { name: "bagian-${{ matrix.bagian }}", path: "hasil/part_*.mp4", if-no-files-found: error, compression-level: 0, retention-days: 1 }
 
       # ---------- Blender ----------
       - if: needs.siapkan.outputs.tipe == 'blender'
@@ -83,13 +87,14 @@ jobs:
       - name: Render Blender
         if: needs.siapkan.outputs.tipe == 'blender'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg xvfb libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libgl1-mesa-dri libxkbcommon0 libsm6 fonts-noto-color-emoji
+          ulang() { for i in 1 2 3; do "$@" && return 0; echo "Ulang ($i): $*"; sleep 10; done; return 1; }
+          ulang sudo apt-get update -qq
+          ulang sudo apt-get install -y -qq ffmpeg xvfb libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libgl1-mesa-dri libxkbcommon0 libsm6 fonts-noto-color-emoji
           if [ ! -x ~/blender/blender ]; then
             curl -fL --retry 5 -A "Mozilla/5.0" -o blender.tar.xz https://download.blender.org/release/Blender4.5/blender-4.5.0-linux-x64.tar.xz
             mkdir -p ~/blender && tar -xf blender.tar.xz -C ~/blender --strip-components=1
           fi
-          xvfb-run -a ~/blender/blender -b --factory-startup --python-exit-code 1 \
+          ulang xvfb-run -a ~/blender/blender -b --factory-startup --python-exit-code 1 \
             --python kerja/blender.py -- kerja ${{ matrix.bagian }} ${{ strategy.job-total }} keluaran
       - if: needs.siapkan.outputs.tipe == 'blender'
         uses: actions/upload-artifact@v4
@@ -108,7 +113,9 @@ jobs:
         env:
           TIPE: ${{ needs.siapkan.outputs.tipe }}
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          ulang() { for i in 1 2 3; do "$@" && return 0; echo "Ulang ($i): $*"; sleep 10; done; return 1; }
+          ulang sudo apt-get update -qq
+          ulang sudo apt-get install -y -qq ffmpeg
           if [ "$TIPE" != blender ]; then
             HASIL="$GITHUB_WORKSPACE/keluaran" python3 kerja/render.py merge
             exit 0

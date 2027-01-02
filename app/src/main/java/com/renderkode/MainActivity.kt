@@ -71,7 +71,7 @@ class MainActivity : Activity() {
     music = Ui.button(this, "Audio") {
       startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"), 2)
     }
-    music.setOnLongClickListener { Audio.picked = null; music.text = "Audio"; true }
+    music.setOnLongClickListener { Audio.picked = null; Ui.label(music, "Audio"); true }
     val github = Ui.button(this, "GitHub") { settings() }
     val stop = Ui.button(this, "Batalkan") {
       if (pythonRunning) { job++; pythonRunning = false; end("Dibatalkan") }; recorder?.finish("Dibatalkan") }
@@ -148,7 +148,7 @@ class MainActivity : Activity() {
         val copy = File(cacheDir, "picked_audio")
         contentResolver.openInputStream(uri)!!.use { a -> copy.outputStream().use { a.copyTo(it) } }
         Audio.picked = copy
-        music.text = "Audio ✓"
+        Ui.label(music, "Audio ✓")
         status.text = "Audio dipilih (tekan lama tombolnya untuk hapus)"
       } catch (e: Exception) { status.text = "Gagal buka audio: ${e.message}" }
       return
@@ -235,13 +235,16 @@ class MainActivity : Activity() {
     return if (Regex("[\\w.-]+/[\\w.-]+").matches(repo) && token.isNotEmpty()) repo to token else null
   }
 
+  /** Durasi boleh mengikuti halaman kalau kolom detik kosong. */
+  private fun auto() = secs.text.toString().toIntOrNull() == null
+
   private fun cloud(type: String, entry: String, out: Output, seconds: Int) {
     val (repo, token) = config() ?: return settings()
     val id = ++job
     pythonRunning = true
     render.isEnabled = false; busy.visibility = View.VISIBLE
     status.text = "Menyiapkan file..."
-    val auto = secs.text.toString().toIntOrNull() == null  // durasi boleh mengikuti halaman
+    val auto = auto()
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     Thread {
       try {
@@ -318,9 +321,12 @@ class MainActivity : Activity() {
         return
       }
       var text = code.text.toString()
+      val ext = pickedName.substringAfterLast('.', "").lowercase()
       var script: File? = null
       var url: String? = null
-      if (text.isBlank()) {
+      if (text.isBlank() && ext in Media.ALL) {
+        url = Media.page(this, picked ?: error("Pilih file dulu"), ext)
+      } else if (text.isBlank()) {
         val uri = picked ?: error("Isi kode atau pilih file dulu")
         contentResolver.openInputStream(uri)!!.use {
           if (pickedName.endsWith(".zip", true)) {
@@ -345,7 +351,7 @@ class MainActivity : Activity() {
           .filter { it.isFile && it.extension in setOf("js", "html", "css", "jsx", "tsx") && it.length() < 500_000 }
           .joinToString("\n") { it.readText() }
       }
-      val n = (secs.text.toString().toIntOrNull() ?: Duration.detect(source) ?: Audio.seconds() ?: 10).coerceIn(1, 300)
+      val n = (secs.text.toString().toIntOrNull() ?: Duration.detect(source) ?: Audio.seconds() ?: 10).coerceIn(1, 1800)
       val py = script
       val out = output()
       if (mode.index == 0) {
@@ -354,7 +360,7 @@ class MainActivity : Activity() {
       }
       // Cloud: file yang sudah disiapkan di atas dikirim ke GitHub, bukan direkam di HP
       fun run(url: String) =
-        if (mode.index == 1) cloud("web", url.removePrefix("$BASE/"), out, n) else record(url, n)
+        if (mode.index == 1) cloud("web", url.removePrefix("$BASE/"), out, n) else record(n) { it.start(url) }
       when {
         py != null && mode.index == 1 ->
           cloud("python", py.relativeTo(Project.dir(this)).invariantSeparatorsPath, out, n)
@@ -364,8 +370,8 @@ class MainActivity : Activity() {
           pythonRunning = true
           Thread {
             try {
-              val (player, length) = NativePython.run(this, py, out.fps)
-              runOnUiThread { if (id == job) { pythonRunning = false; record(player, length) } }
+              val images = NativePython.run(this, py)
+              runOnUiThread { if (id == job) { pythonRunning = false; record { it.start(images) } } }
             } catch (e: Exception) { runOnUiThread { if (id == job) { pythonRunning = false; end("Gagal: ${e.message}") } } }
           }.start()
         }
@@ -382,11 +388,28 @@ class MainActivity : Activity() {
     } catch (e: Exception) { end(e.message ?: "Gagal") }
   }
 
-  private fun record(url: String, seconds: Int) {
+  private fun record(seconds: Int = 0, begin: (Recorder) -> Unit) {
     try {
-      status.text = "Menyiapkan render $seconds detik, jangan tutup app..."
-      recorder = Recorder(this, seconds, output(), ::end).also { it.onProgress = ::progress; it.start(url) }
+      status.text = "Menyiapkan render, jangan tutup app..."
+      val r = Recorder(this, seconds, output(), auto(), ::end)
+      recorder = r
+      r.onProgress = ::progress
+      r.onSlow = ::suggestCloud
+      begin(r)
     } catch (e: Exception) { recorder?.finish(e.message); end("Gagal: ${e.message}") }
+  }
+
+  /** HP tidak cukup cepat: tawarkan pindah ke Cloud. */
+  private fun suggestCloud(minutes: Int, resume: () -> Unit) {
+    Popup.show(this, "HP ini kurang kuat",
+      "Perkiraan $minutes menit di HP (batas ${Recorder.MAX_MINUTES} menit). Disarankan pakai Cloud, hasilnya sama.",
+      cancelable = false, actions = listOf(
+        Popup.Action("Pakai Cloud", primary = true) {
+          recorder?.finish("Dibatalkan")
+          mode.select(1)
+          go()
+        },
+        Popup.Action("Tetap di HP") { resume() }))
   }
 
   private fun review() {

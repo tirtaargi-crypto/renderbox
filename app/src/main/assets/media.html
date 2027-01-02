@@ -1,0 +1,30 @@
+<meta charset="utf-8">
+<style>body{margin:0;background:#000;overflow:hidden}canvas{width:100vw;height:100vh}</style><canvas id="c"></canvas>
+<script>
+window.ready=false;
+const c=document.getElementById('c'),x=c.getContext('2d'),kind='__KIND__',src='__FILE__';
+c.width=innerWidth*devicePixelRatio;c.height=innerHeight*devicePixelRatio;
+const put=(m,w,h)=>{const s=Math.min(c.width/w,c.height/h);x.fillStyle='#000';x.fillRect(0,0,c.width,c.height);x.drawImage(m,(c.width-w*s)/2,(c.height-h*s)/2,w*s,h*s)};
+const fail=()=>document.title='ERR:file tidak bisa dibaca';
+let draw;
+window.__seek=t=>draw(t);
+(async()=>{
+ if(kind==='video'){
+  const v=document.createElement('video');v.muted=true;v.preload='auto';v.src=src;
+  await new Promise((ok,no)=>{v.onloadeddata=ok;v.onerror=no});
+  window.DUR=v.duration;
+  draw=async t=>{const at=Math.min(t,v.duration-.001);if(Math.abs(v.currentTime-at)>.001)await new Promise(ok=>{v.onseeked=ok;v.currentTime=at});put(v,v.videoWidth,v.videoHeight)};
+ }else if(kind==='gif'){
+  const d=new ImageDecoder({data:await(await fetch(src)).arrayBuffer(),type:'image/gif'});
+  await d.tracks.ready;await d.completed;
+  const f=[];let end=0;
+  for(let i=0;i<d.tracks.selectedTrack.frameCount;i++){const m=(await d.decode({frameIndex:i})).image;end+=(m.duration||1e5)/1e6;f.push([end,m])}
+  window.DUR=end;
+  draw=t=>{const m=(f.find(a=>t%end<a[0])||f[0])[1];put(m,m.displayWidth,m.displayHeight)};
+ }else{
+  const m=new Image();m.src=src;await m.decode();
+  draw=()=>put(m,m.naturalWidth,m.naturalHeight);
+ }
+ await draw(0);window.ready=true;
+})().catch(fail);
+</script>
